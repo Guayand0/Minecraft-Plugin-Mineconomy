@@ -1,11 +1,21 @@
 package dev.guayand0.utils;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonParser;
 import dev.guayand0.Mineconomy;
 import dev.guayand0.zlib.UpdateChecker;
 import org.bukkit.Bukkit;
 import org.bukkit.plugin.IllegalPluginAccessException;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
 import java.net.SocketTimeoutException;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 
 public class PluginUpdateManager {
 
@@ -18,7 +28,7 @@ public class PluginUpdateManager {
     }
 
     public void scheduleUpdateChecks() {
-        plugin.schedulerCompat.runGlobalTimer(this::checkUpdatesAsync, 100L, 576000L);
+        plugin.schedulerCompat.runGlobalTimer(this::checkUpdatesAsync, 100L, 36000L);
     }
 
     public void checkUpdatesAsync() {
@@ -29,7 +39,7 @@ public class PluginUpdateManager {
     private void fetchUpdate() {
         final String latest;
         try {
-            latest = updateChecker.getLatestSpigotVersion(Mineconomy.spigotID, 5000);
+            latest = fetchLatestVersion();
         } catch (Exception ex) {
             publishResult(() -> {
                 String errorMessage = ex instanceof SocketTimeoutException
@@ -48,6 +58,52 @@ public class PluginUpdateManager {
             plugin.getPluginVariables().refresh(plugin);
             comprobarActualizaciones();
         });
+    }
+
+    private String fetchLatestVersion() throws Exception {
+        List<Exception> failures = new ArrayList<>();
+        String github = readVersion(
+                "https://api.github.com/repos/Guayand0/Minecraft-Plugin-Mineconomy/releases/latest",
+                reader -> new JsonParser().parse(reader).getAsJsonObject().get("tag_name").getAsString(), failures);
+        String spigot = readVersion(
+                "https://api.spigotmc.org/legacy/update.php?resource=" + Mineconomy.spigotID,
+                BufferedReader::readLine, failures);
+        String spiget = readVersion(
+                "https://api.spiget.org/v2/resources/" + Mineconomy.spigotID + "/versions?sort=-name&size=1",
+                reader -> {
+                    JsonArray versions = new JsonParser().parse(reader).getAsJsonArray();
+                    return versions.get(0).getAsJsonObject().get("name").getAsString();
+                }, failures);
+
+        String latest = updateChecker.getHighestVersion(new String[]{github, spigot, spiget});
+        if (latest != null) return latest;
+        if (!failures.isEmpty()) throw failures.get(0);
+        throw new IOException("No valid version returned by the update sources");
+    }
+
+    private String readVersion(String url, ResponseReader reader, List<Exception> failures) {
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(url).openConnection();
+            connection.setConnectTimeout(5000);
+            connection.setReadTimeout(5000);
+            connection.setRequestProperty("User-Agent", "Mineconomy-UpdateChecker");
+            int status = connection.getResponseCode();
+            if (status < 200 || status >= 300) throw new IOException("HTTP " + status + " from " + url);
+            try (BufferedReader input = new BufferedReader(
+                    new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8))) {
+                return reader.read(input);
+            }
+        } catch (Exception exception) {
+            failures.add(exception);
+            return null;
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
+    private interface ResponseReader {
+        String read(BufferedReader reader) throws Exception;
     }
 
     private void publishResult(Runnable result) {

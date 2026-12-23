@@ -11,7 +11,7 @@ import java.io.File;
 import java.io.IOException;
 import java.util.UUID;
 
-public class YamlEconomyStorage extends AbstractFileEconomyStorage {
+public class YamlEconomyStorage extends AbstractFileEconomyStorage<FileConfiguration> {
 
     public YamlEconomyStorage(Plugin plugin) {
         super(plugin);
@@ -70,5 +70,25 @@ public class YamlEconomyStorage extends AbstractFileEconomyStorage {
         } catch (IOException exception) {
             throw new RuntimeException("Could not save player economy file: " + file.getName(), exception);
         }
+    }
+
+    @Override
+    protected FileConfiguration readDocument(File file) {
+        return file.exists() ? YamlConfiguration.loadConfiguration(file) : new YamlConfiguration();
+    }
+
+    @Override
+    protected BigDecimal documentBalance(FileConfiguration document) {
+        return new BigDecimal(document.getString(BALANCE_PATH, "0"));
+    }
+
+    @Override
+    protected void setDocumentBalance(FileConfiguration document, BigDecimal balance) {
+        document.set(BALANCE_PATH, balance.toPlainString());
+    }
+
+    @Override
+    protected void saveDocument(File file, FileConfiguration document) {
+        saveYaml(file, document);
     }
 }

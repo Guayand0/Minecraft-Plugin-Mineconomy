@@ -122,11 +122,10 @@ public class MecoCommand extends AbstractBalanceCommand {
 
         boolean success = true;
         if (deposit) {
-            if (!plugin.getEconomyManager().canAddBalance(target, amount)) {
+            if (!plugin.getEconomyManager().addBalance(target, amount)) {
                 plugin.getSendMessage().sendMessage(sender, "messages.invalid-amount", ph);
                 return true;
             }
-            plugin.getEconomyManager().addBalance(target, amount);
         } else {
             success = plugin.getEconomyManager().removeBalance(target, amount);
         }

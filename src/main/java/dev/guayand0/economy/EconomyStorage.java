@@ -27,6 +27,9 @@ public class EconomyStorage {
         try {
             createdBackend = createBackend(plugin, configuredType);
         } catch (Exception exception) {
+            if (configuredType == StorageType.MYSQL) {
+                throw new IllegalStateException("Could not initialize configured MYSQL storage", exception);
+            }
             plugin.getLogger().warning("[" + configuredType + "] failed to initialize, switching to YAML...");
             createdBackend = new YamlEconomyStorage(plugin);
         }
@@ -56,6 +59,14 @@ public class EconomyStorage {
 
     public void setBalance(UUID uuid, BigDecimal amount) {
         backend.setBalance(uuid, amount);
+    }
+
+    public StorageBackend.BalanceChange adjustBalance(UUID uuid, BigDecimal amount, boolean deposit) {
+        return backend.adjustBalance(uuid, amount, deposit);
+    }
+
+    public StorageBackend.BalanceChange transfer(UUID from, UUID to, BigDecimal amount) {
+        return backend.transfer(from, to, amount);
     }
 
     public double getTotalStorageAverageMillis() {

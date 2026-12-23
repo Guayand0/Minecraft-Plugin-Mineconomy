@@ -68,7 +68,7 @@ messages:
     - '&f&lNew version available!'
     - '&f&lCurrent version: &c&l%version%&f&l, latest version: &a&l%latestVersion%&f&l!'
     - ''
-    - '     &e&lSpigotMC -> &f&l%link%'
+    - '     &e&lSpigotMC -> &f%link%'
     - ''
 
   reload: '%plugin% &aThe plugin has been reloaded'

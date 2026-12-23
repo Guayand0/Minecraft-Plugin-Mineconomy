@@ -2,6 +2,7 @@ package dev.guayand0.commands;
 
 import java.math.BigDecimal;
 import dev.guayand0.economy.Money;
+import dev.guayand0.economy.backend.StorageBackend.BalanceChange;
 import dev.guayand0.Mineconomy;
 import dev.guayand0.utils.EconomyPlaceholders;
 import org.bukkit.OfflinePlayer;
@@ -61,17 +62,16 @@ public class PayCommand implements CommandExecutor {
             return true;
         }
 
-        if (!plugin.getEconomyManager().canAddBalance(target, amount)) {
+        BalanceChange result = plugin.getEconomyManager().transfer(player, target, amount);
+        if (result == BalanceChange.LIMIT_EXCEEDED) {
             plugin.getSendMessage().sendMessage(sender, "messages.invalid-positive-amount", ph);
             return true;
         }
 
-        if (!plugin.getEconomyManager().removeBalance(player, amount)) {
+        if (result == BalanceChange.INSUFFICIENT_FUNDS) {
             plugin.getSendMessage().sendMessage(sender, "messages.balance.insufficient-balance", ph);
             return true;
         }
-
-        plugin.getEconomyManager().addBalance(target, amount);
 
         EconomyPlaceholders.putTarget(ph, target.getName() != null ? target.getName()
                 : plugin.getEconomyManager().getDisplayName(target.getUniqueId()));

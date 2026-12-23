@@ -16,7 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.UUID;
 
-public class JsonEconomyStorage extends AbstractFileEconomyStorage {
+public class JsonEconomyStorage extends AbstractFileEconomyStorage<JsonObject> {
 
     private final Gson gson = new Gson();
 
@@ -51,11 +51,7 @@ public class JsonEconomyStorage extends AbstractFileEconomyStorage {
         JsonObject jsonObject = readJsonObject(file);
         jsonObject.addProperty(BALANCE_PATH, amount);
 
-        try (Writer writer = Files.newBufferedWriter(file.toPath(), StandardCharsets.UTF_8)) {
-            gson.toJson(jsonObject, writer);
-        } catch (IOException exception) {
-            throw new RuntimeException("Could not save player economy file: " + file.getName(), exception);
-        }
+        saveDocument(file, jsonObject);
     }
 
     @Override
@@ -64,11 +60,7 @@ public class JsonEconomyStorage extends AbstractFileEconomyStorage {
         JsonObject jsonObject = readJsonObject(file);
         jsonObject.addProperty(PLAYER_NAME_PATH, playerName);
 
-        try (Writer writer = Files.newBufferedWriter(file.toPath(), StandardCharsets.UTF_8)) {
-            gson.toJson(jsonObject, writer);
-        } catch (IOException exception) {
-            throw new RuntimeException("Could not save player economy file: " + file.getName(), exception);
-        }
+        saveDocument(file, jsonObject);
     }
 
     @Override
@@ -93,6 +85,30 @@ public class JsonEconomyStorage extends AbstractFileEconomyStorage {
             return new JsonParser().parse(reader).getAsJsonObject();
         } catch (Exception exception) {
             throw new RuntimeException("Could not read player economy file: " + file.getName(), exception);
+        }
+    }
+
+    @Override
+    protected JsonObject readDocument(File file) {
+        return readJsonObject(file);
+    }
+
+    @Override
+    protected BigDecimal documentBalance(JsonObject document) {
+        return document.has(BALANCE_PATH) ? document.get(BALANCE_PATH).getAsBigDecimal() : BigDecimal.ZERO;
+    }
+
+    @Override
+    protected void setDocumentBalance(JsonObject document, BigDecimal balance) {
+        document.addProperty(BALANCE_PATH, balance);
+    }
+
+    @Override
+    protected void saveDocument(File file, JsonObject document) {
+        try (Writer writer = Files.newBufferedWriter(file.toPath(), StandardCharsets.UTF_8)) {
+            gson.toJson(document, writer);
+        } catch (IOException exception) {
+            throw new RuntimeException("Could not save player economy file: " + file.getName(), exception);
         }
     }
 }

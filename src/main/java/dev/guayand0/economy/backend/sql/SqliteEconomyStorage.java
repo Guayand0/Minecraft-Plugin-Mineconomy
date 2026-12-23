@@ -9,19 +9,20 @@ import java.io.File;
 import java.nio.file.Files;
 import java.io.IOException;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Properties;
 import java.util.UUID;
 
 public class SqliteEconomyStorage extends AbstractStorageBackend {
 
     private Connection sqliteConnection;
     private PreparedStatement sqliteExistsStatement;
+    private PreparedStatement sqliteCreateStatement;
     private PreparedStatement sqliteSelectBalanceStatement;
     private PreparedStatement sqliteWriteBalanceStatement;
     private PreparedStatement sqliteUpdatePlayerNameStatement;
@@ -56,12 +57,14 @@ public class SqliteEconomyStorage extends AbstractStorageBackend {
 
     @Override
     protected boolean doCreateAccount(UUID uuid) {
-        if (doHasAccount(uuid)) {
-            return false;
+        try {
+            if (sqliteCreateStatement == null) initializeSqliteStatements();
+            sqliteCreateStatement.setString(1, uuid.toString());
+            return sqliteCreateStatement.executeUpdate() > 0;
+        } catch (SQLException exception) {
+            resetSqliteConnection();
+            throw new RuntimeException("Could not create player economy in SQLITE storage", exception);
         }
-
-        doSetBalance(uuid, BigDecimal.ZERO);
-        return true;
     }
 
     @Override
@@ -193,6 +196,7 @@ public class SqliteEconomyStorage extends AbstractStorageBackend {
                 statement.executeUpdate(sql);
                 ensurePlayerNameColumn(statement);
                 ensureExactBalanceColumn(statement);
+                statement.executeUpdate("CREATE INDEX IF NOT EXISTS mineconomy_balance_idx ON economy (balance DESC, balance_exact DESC, uuid ASC)");
             }
             initializeSqliteStatements();
         } catch (Exception exception) {
@@ -205,6 +209,8 @@ public class SqliteEconomyStorage extends AbstractStorageBackend {
         try {
             Connection connection = getSqliteConnection();
             sqliteExistsStatement = connection.prepareStatement("SELECT 1 FROM economy WHERE uuid = ? LIMIT 1");
+            sqliteCreateStatement = connection.prepareStatement(
+                    "INSERT OR IGNORE INTO economy (uuid, balance, balance_exact) VALUES (?, 0, '00000000000000000000')");
             sqliteSelectBalanceStatement = connection.prepareStatement("SELECT balance, balance_exact FROM economy WHERE uuid = ? LIMIT 1");
             sqliteWriteBalanceStatement = connection.prepareStatement(
                     "INSERT OR REPLACE INTO economy (uuid, balance, balance_exact, player_name) " +
@@ -328,6 +334,11 @@ public class SqliteEconomyStorage extends AbstractStorageBackend {
 
     private void closeSqliteResources() {
         try {
+            if (sqliteCreateStatement != null) sqliteCreateStatement.close();
+        } catch (SQLException ignored) {
+        }
+        sqliteCreateStatement = null;
+        try {
             if (sqliteExistsStatement != null) {
                 sqliteExistsStatement.close();
             }
@@ -385,6 +396,7 @@ public class SqliteEconomyStorage extends AbstractStorageBackend {
 
         sqliteExistsStatement = null;
         sqliteSelectBalanceStatement = null;
+        sqliteSelectBalanceStatement = null;
         sqliteWriteBalanceStatement = null;
         sqliteUpdatePlayerNameStatement = null;
         sqliteRegisteredAccountsStatement = null;
@@ -397,7 +409,7 @@ public class SqliteEconomyStorage extends AbstractStorageBackend {
         String url = "jdbc:sqlite:" + getSqliteFile().getAbsolutePath();
         String key = "org.sqlite.tmpdir";
         if (File.separatorChar != '\\' || System.getProperty(key) != null) {
-            return DriverManager.getConnection(url);
+            return new org.sqlite.JDBC().connect(url, new Properties());
         }
 
         // Windows service accounts may write to the system temp folder but cannot list it.
@@ -410,7 +422,7 @@ public class SqliteEconomyStorage extends AbstractStorageBackend {
 
         System.setProperty(key, temp.getAbsolutePath());
         try {
-            return DriverManager.getConnection(url);
+            return new org.sqlite.JDBC().connect(url, new Properties());
         } finally {
             System.getProperties().remove(key, temp.getAbsolutePath());
         }

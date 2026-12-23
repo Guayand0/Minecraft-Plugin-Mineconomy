@@ -7,7 +7,6 @@ import dev.guayand0.economy.type.StorageType;
 import org.bukkit.plugin.Plugin;
 
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -15,6 +14,7 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -29,15 +29,18 @@ public class MysqlEconomyStorage extends AbstractStorageBackend {
     private PreparedStatement mysqlSelectBalanceStatement;
     private PreparedStatement mysqlExistsStatement;
     private PreparedStatement mysqlInsertIfMissingStatement;
+    private PreparedStatement mysqlCreateStatement;
     private PreparedStatement mysqlWriteBalanceStatement;
     private PreparedStatement mysqlUpdatePlayerNameStatement;
     private PreparedStatement mysqlRegisteredAccountsStatement;
     private PreparedStatement mysqlRegisteredAccountCountStatement;
     private PreparedStatement mysqlTopBalancesStatement;
+    private PreparedStatement mysqlAdjustStatement;
     private final Map<String, PreparedStatement> mysqlBalanceStatementsByTable = new ConcurrentHashMap<>();
     private final Map<String, PreparedStatement> mysqlTopStatementsByTable = new ConcurrentHashMap<>();
     private volatile long lastLookupFailureLogAt;
     private volatile boolean mysqlLookupUnavailable;
+    private final ThreadLocal<Boolean> retrying = new ThreadLocal<>();
 
     public MysqlEconomyStorage(Plugin plugin) {
         super(plugin);
@@ -76,18 +79,93 @@ public class MysqlEconomyStorage extends AbstractStorageBackend {
     @Override
     protected boolean doCreateAccount(UUID uuid) {
         synchronized (mysqlLock) {
-            if (knownAccounts.contains(uuid) || doHasAccount(uuid)) {
+            if (knownAccounts.contains(uuid)) {
                 return false;
             }
 
             try {
-                PreparedStatement statement = getMysqlInsertIfMissingStatement();
-                statement.setString(1, uuid.toString());
-                int rows = statement.executeUpdate();
+                if (mysqlCreateStatement == null) initializeMysqlStatements();
+                mysqlCreateStatement.setString(1, uuid.toString());
+                mysqlCreateStatement.executeUpdate();
                 knownAccounts.add(uuid);
-                return rows > 0;
+                return true;
             } catch (SQLException exception) {
+                if (exception.getErrorCode() == 1062) {
+                    knownAccounts.add(uuid);
+                    return false;
+                }
                 return retryMysqlBooleanOperation(() -> doCreateAccount(uuid), exception, "Could not create player economy account in MYSQL storage");
+            }
+        }
+    }
+
+    @Override
+    protected BalanceChange doAdjustBalance(UUID uuid, BigDecimal amount, boolean deposit) {
+        synchronized (mysqlLock) {
+            if (amount.signum() == 0) return BalanceChange.SUCCESS;
+            // The UPDATE evaluates the bounds against the current row on the server.
+            doCreateAccount(uuid);
+            try {
+                return executeAdjustment(uuid, amount, deposit) ? BalanceChange.SUCCESS
+                        : deposit ? BalanceChange.LIMIT_EXCEEDED : BalanceChange.INSUFFICIENT_FUNDS;
+            } catch (SQLException exception) {
+                resetMysqlConnection();
+                throw new RuntimeException("Could not adjust MYSQL balance", exception);
+            }
+        }
+    }
+
+    private boolean executeAdjustment(UUID uuid, BigDecimal amount, boolean deposit) throws SQLException {
+        if (mysqlAdjustStatement == null) initializeMysqlStatements();
+        mysqlAdjustStatement.setBigDecimal(1, Money.MAX);
+        mysqlAdjustStatement.setBigDecimal(2, deposit ? amount : amount.negate());
+        mysqlAdjustStatement.setString(3, uuid.toString());
+        mysqlAdjustStatement.setBigDecimal(4, Money.MAX);
+        mysqlAdjustStatement.setBigDecimal(5, deposit ? BigDecimal.ZERO : amount);
+        mysqlAdjustStatement.setBigDecimal(6, deposit ? Money.MAX.subtract(amount) : Money.MAX);
+        return mysqlAdjustStatement.executeUpdate() > 0;
+    }
+
+    @Override
+    protected BalanceChange doTransfer(UUID from, UUID to, BigDecimal amount) {
+        synchronized (mysqlLock) {
+            if (amount.signum() == 0) return BalanceChange.SUCCESS;
+            doCreateAccount(from);
+            doCreateAccount(to);
+            Connection connection = null;
+            try {
+                connection = getMysqlConnection();
+                connection.setAutoCommit(false);
+                UUID first = from.toString().compareTo(to.toString()) < 0 ? from : to;
+                UUID second = first.equals(from) ? to : from;
+                // Acquire row locks in UUID order across all servers.
+                for (UUID account : new UUID[]{first, second}) {
+                    boolean deposit = account.equals(to);
+                    if (!executeAdjustment(account, amount, deposit)) {
+                        connection.rollback();
+                        return deposit ? BalanceChange.LIMIT_EXCEEDED : BalanceChange.INSUFFICIENT_FUNDS;
+                    }
+                }
+                connection.commit();
+                return BalanceChange.SUCCESS;
+            } catch (SQLException exception) {
+                if (connection != null) {
+                    try {
+                        connection.rollback();
+                    } catch (SQLException rollbackException) {
+                        exception.addSuppressed(rollbackException);
+                    }
+                }
+                resetMysqlConnection();
+                throw new RuntimeException("Could not transfer MYSQL balance", exception);
+            } finally {
+                if (connection != null) {
+                    try {
+                        if (!connection.isClosed()) connection.setAutoCommit(true);
+                    } catch (SQLException exception) {
+                        resetMysqlConnection();
+                    }
+                }
             }
         }
     }
@@ -108,9 +186,18 @@ public class MysqlEconomyStorage extends AbstractStorageBackend {
                 return retryMysqlDecimalOperation(() -> doGetBalance(uuid), exception, "Could not read player economy from MYSQL storage");
             }
 
-            doCreateAccount(uuid);
-            knownAccounts.add(uuid);
-            return BigDecimal.ZERO;
+            if (doCreateAccount(uuid)) return BigDecimal.ZERO;
+            // Another server may have created and funded the account after the SELECT.
+            try {
+                PreparedStatement statement = getMysqlSelectBalanceStatement();
+                statement.setString(1, uuid.toString());
+                try (ResultSet row = statement.executeQuery()) {
+                    if (row.next()) return row.getBigDecimal(1);
+                }
+                throw new SQLException("Account disappeared during lookup");
+            } catch (SQLException exception) {
+                return retryMysqlDecimalOperation(() -> doGetBalance(uuid), exception, "Could not read player economy from MYSQL storage");
+            }
         }
     }
 
@@ -124,7 +211,10 @@ public class MysqlEconomyStorage extends AbstractStorageBackend {
                 statement.executeUpdate();
                 knownAccounts.add(uuid);
             } catch (SQLException exception) {
-                retryMysqlVoidOperation(() -> doSetBalance(uuid, amount), exception, "Could not save player economy to MYSQL storage");
+                // A failed response can follow a successful write. Replaying an
+                // absolute balance could overwrite a later change from another server.
+                resetMysqlConnection();
+                throw new RuntimeException("Could not save player economy to MYSQL storage", exception);
             }
         }
     }
@@ -299,12 +389,17 @@ public class MysqlEconomyStorage extends AbstractStorageBackend {
                 "uuid CHAR(36) PRIMARY KEY," +
                 "player_name VARCHAR(16) DEFAULT NULL," +
                 "balance DECIMAL(16,2) NOT NULL DEFAULT 0" +
-                ")";
+                ") ENGINE=InnoDB";
 
         try {
             try (Statement statement = getMysqlConnection().createStatement()) {
                 statement.executeUpdate(sql);
                 ensurePlayerNameColumn(statement);
+                try (ResultSet table = statement.executeQuery("SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '" + settings.getTableName() + "'")) {
+                    if (!table.next() || !"InnoDB".equalsIgnoreCase(table.getString(1))) {
+                        throw new SQLException("MYSQL economy table must use InnoDB for transactions");
+                    }
+                }
                 boolean migrate;
                 try (ResultSet columns = statement.executeQuery("SELECT balance FROM " + settings.getTableName() + " WHERE 1=0")) {
                     java.sql.ResultSetMetaData meta = columns.getMetaData();
@@ -316,6 +411,7 @@ public class MysqlEconomyStorage extends AbstractStorageBackend {
                     statement.executeUpdate("ALTER TABLE " + settings.getTableName()
                             + " MODIFY COLUMN balance DECIMAL(49,30) NOT NULL DEFAULT 0");
                 }
+                ensureBalanceIndex(statement);
             }
             initializeMysqlStatements();
         } catch (Exception exception) {
@@ -330,6 +426,10 @@ public class MysqlEconomyStorage extends AbstractStorageBackend {
             String tableName = settings.getTableName();
             mysqlExistsStatement = connection.prepareStatement("SELECT 1 FROM " + tableName + " WHERE uuid = ? LIMIT 1");
             mysqlSelectBalanceStatement = connection.prepareStatement("SELECT balance FROM " + tableName + " WHERE uuid = ? LIMIT 1");
+            mysqlCreateStatement = connection.prepareStatement("INSERT INTO " + tableName + " (uuid, balance) VALUES (?, 0)");
+            mysqlAdjustStatement = connection.prepareStatement("UPDATE " + tableName
+                    + " SET balance = LEAST(?, GREATEST(0, TRUNCATE(balance, 2))) + ?"
+                    + " WHERE uuid = ? AND LEAST(?, GREATEST(0, TRUNCATE(balance, 2))) BETWEEN ? AND ?");
             mysqlInsertIfMissingStatement = connection.prepareStatement(
                     "INSERT INTO " + tableName + " (uuid, balance) VALUES (?, 0) " +
                             "ON DUPLICATE KEY UPDATE uuid = uuid"
@@ -361,7 +461,11 @@ public class MysqlEconomyStorage extends AbstractStorageBackend {
         }
 
         closeMysqlResources();
-        mysqlConnection = DriverManager.getConnection(settings.getJdbcUrl(), settings.getUser(), settings.getPassword());
+        Properties credentials = new Properties();
+        credentials.setProperty("user", settings.getUser());
+        credentials.setProperty("password", settings.getPassword());
+        mysqlConnection = new com.mysql.cj.jdbc.Driver().connect(settings.getJdbcUrl(), credentials);
+        if (mysqlConnection == null) throw new SQLException("Unsupported MYSQL connection URL");
         mysqlConnection.setAutoCommit(true);
         mysqlConnection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
         return mysqlConnection;
@@ -475,62 +579,94 @@ public class MysqlEconomyStorage extends AbstractStorageBackend {
     }
 
     private void ensurePlayerNameColumn(Statement statement) throws SQLException {
+        try (ResultSet columns = statement.executeQuery("SHOW COLUMNS FROM " + settings.getTableName() + " LIKE 'player_name'")) {
+            if (columns.next()) return;
+        }
         try {
             statement.executeUpdate("ALTER TABLE " + settings.getTableName() + " ADD COLUMN player_name VARCHAR(16) DEFAULT NULL");
         } catch (SQLException exception) {
-            String message = exception.getMessage();
-            if (message == null || !message.toLowerCase().contains("duplicate column")) {
-                throw exception;
-            }
+            if (exception.getErrorCode() != 1060) throw exception;
+        }
+    }
+
+    private void ensureBalanceIndex(Statement statement) throws SQLException {
+        try (ResultSet indexes = statement.executeQuery("SHOW INDEX FROM " + settings.getTableName() + " WHERE Key_name = 'mineconomy_balance_idx'")) {
+            if (indexes.next()) return;
+        }
+        try {
+            statement.executeUpdate("CREATE INDEX mineconomy_balance_idx ON " + settings.getTableName() + " (balance DESC, uuid ASC)");
+        } catch (SQLException exception) {
+            if (exception.getErrorCode() != 1061) throw exception;
         }
     }
 
     private BigDecimal retryMysqlDecimalOperation(SqlDecimalSupplier supplier, SQLException cause, String message) {
+        beginRetry(cause, message);
         try {
             resetMysqlConnection();
             return supplier.get();
         } catch (SQLException retryException) {
             retryException.addSuppressed(cause);
             logLookupFailure(message, settings.getTableName(), retryException);
-            return BigDecimal.ZERO;
+            throw new RuntimeException(message, retryException);
+        } finally {
+            retrying.remove();
         }
     }
 
     private boolean retryMysqlBooleanOperation(SqlBooleanSupplier supplier, SQLException cause, String message) {
+        beginRetry(cause, message);
         try {
             resetMysqlConnection();
             return supplier.get();
         } catch (SQLException retryException) {
             retryException.addSuppressed(cause);
             logLookupFailure(message, settings.getTableName(), retryException);
-            return false;
+            throw new RuntimeException(message, retryException);
+        } finally {
+            retrying.remove();
         }
     }
 
     private List<AccountBalance> retryMysqlTopOperation(SqlTopSupplier supplier, SQLException cause, String message) {
+        beginRetry(cause, message);
         try {
             resetMysqlConnection();
             return supplier.get();
         } catch (SQLException retryException) {
             retryException.addSuppressed(cause);
             logLookupFailure(message, settings.getTableName(), retryException);
-            return new ArrayList<>();
+            throw new RuntimeException(message, retryException);
+        } finally {
+            retrying.remove();
         }
     }
 
     private void retryMysqlVoidOperation(SqlVoidRunnable runnable, SQLException cause, String message) {
+        beginRetry(cause, message);
         try {
             resetMysqlConnection();
             runnable.run();
         } catch (SQLException retryException) {
             retryException.addSuppressed(cause);
             throw new RuntimeException(message, retryException);
+        } finally {
+            retrying.remove();
         }
+    }
+
+    private void beginRetry(SQLException cause, String message) {
+        if (Boolean.TRUE.equals(retrying.get())) throw new RuntimeException(message, cause);
+        retrying.set(true);
     }
 
     private void closeMysqlResources() {
         closeStatementMap(mysqlBalanceStatementsByTable);
         closeStatementMap(mysqlTopStatementsByTable);
+        closeStatement(mysqlCreateStatement);
+        closeStatement(mysqlAdjustStatement);
+        mysqlCreateStatement = null;
+        mysqlAdjustStatement = null;
 
         try {
             if (mysqlExistsStatement != null && !mysqlExistsStatement.isClosed()) {
@@ -606,6 +742,13 @@ public class MysqlEconomyStorage extends AbstractStorageBackend {
         mysqlBalanceStatementsByTable.clear();
         mysqlTopStatementsByTable.clear();
         mysqlConnection = null;
+    }
+
+    private void closeStatement(PreparedStatement statement) {
+        try {
+            if (statement != null) statement.close();
+        } catch (SQLException ignored) {
+        }
     }
 
     private void closeStatementMap(Map<String, PreparedStatement> statements) {

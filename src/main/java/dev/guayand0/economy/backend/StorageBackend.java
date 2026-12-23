@@ -20,6 +20,14 @@ public interface StorageBackend {
 
     void setBalance(UUID uuid, BigDecimal amount);
 
+    BalanceChange adjustBalance(UUID uuid, BigDecimal amount, boolean deposit);
+
+    BalanceChange transfer(UUID from, UUID to, BigDecimal amount);
+
+    enum BalanceChange {
+        SUCCESS, INSUFFICIENT_FUNDS, LIMIT_EXCEEDED
+    }
+
     double getTotalStorageAverageMillis();
 
     long getTotalStorageOperationCount();

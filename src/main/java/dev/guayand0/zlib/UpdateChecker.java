@@ -1,50 +1,96 @@
 package dev.guayand0.zlib;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
-import java.net.HttpURLConnection;
-import java.net.URL;
+import java.math.BigInteger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
-/**
- * Utility class for checking plugin versions.
- */
+/** Utility class for comparing version strings. */
 public class UpdateChecker {
+    private static final Pattern VERSION = Pattern.compile(
+            "v?(\\d+(?:\\.\\d+)*)(?:-([0-9A-Za-z.-]+))?(?:\\+[0-9A-Za-z.-]+)?",
+            Pattern.CASE_INSENSITIVE);
 
     /**
-     * Compares two plugin versions in the format x.x.x.
+     * Compares two version strings in the format x.x.x.
      *
-     * @param currentVersion The current version of the plugin.
-     * @param lastVersion The latest available version of the plugin.
-     * @return -1 if the latest version is greater, 1 if the current version is greater,
-     *         0 if both versions are equal, and a positive or negative integer depending on the length difference.
+     * @param currentVersion The current version.
+     * @param lastVersion The version to compare against the current version.
+     * @return A negative value if the last version is newer, zero if equal,
+     *         or a positive value if the current version is newer.
+     * @throws IllegalArgumentException If either version is missing or invalid.
      */
     public int compareVersions(String currentVersion, String lastVersion) {
-        String[] currentParts = currentVersion.split("\\.");
-        String[] latestParts = lastVersion.split("\\.");
-
-        for (int i = 0; i < Math.min(currentParts.length, latestParts.length); i++) {
-            int currentPart = Integer.parseInt(currentParts[i]);
-            int latestPart = Integer.parseInt(latestParts[i]);
-            if (latestPart > currentPart) {
-                return -1; // The latest version is greater
-            } else if (latestPart < currentPart) {
-                return 1; // The current version is greater
-            }
+        Matcher current = versionMatcher(currentVersion);
+        Matcher latest = versionMatcher(lastVersion);
+        String[] a = current.group(1).split("\\.");
+        String[] b = latest.group(1).split("\\.");
+        for (int i = 0; i < Math.max(a.length, b.length); i++) {
+            BigInteger left = i < a.length ? new BigInteger(a[i]) : BigInteger.ZERO;
+            BigInteger right = i < b.length ? new BigInteger(b[i]) : BigInteger.ZERO;
+            int comparison = left.compareTo(right);
+            if (comparison != 0) return comparison;
         }
-        return Integer.compare(latestParts.length, currentParts.length);
+        String preA = current.group(2);
+        String preB = latest.group(2);
+        if (preA == null || preB == null) {
+            return preA == null ? (preB == null ? 0 : 1) : -1;
+        }
+        String[] pa = preA.split("\\.");
+        String[] pb = preB.split("\\.");
+        for (int i = 0; i < Math.min(pa.length, pb.length); i++) {
+            boolean na = pa[i].matches("\\d+");
+            boolean nb = pb[i].matches("\\d+");
+            int comparison = na && nb ? new BigInteger(pa[i]).compareTo(new BigInteger(pb[i]))
+                    : na != nb ? (na ? -1 : 1) : pa[i].compareTo(pb[i]);
+            if (comparison != 0) return comparison;
+        }
+        return Integer.compare(pa.length, pb.length);
     }
 
     /**
-     * Get the latest plugin version from Spigot.
+     * Finds the highest valid version, ignoring missing or invalid values.
      *
-     * @param spigotID The resource ID of the plugin on Spigot.
-     * @return The latest version of the plugin.
-     * @throws Exception If an error occurs during the HTTP request.
+     * @param versions The versions to compare.
+     * @return The highest normalized version, or null if none are valid.
      */
-    public String getLatestSpigotVersion(int spigotID, int timeOut) throws Exception {
-        HttpURLConnection con = (HttpURLConnection) new URL("https://api.spigotmc.org/legacy/update.php?resource=" + spigotID).openConnection();
-        con.setConnectTimeout(timeOut);
-        con.setReadTimeout(timeOut);
-        return new BufferedReader(new InputStreamReader(con.getInputStream())).readLine();
+    public String getHighestVersion(String... versions) {
+        String best = null;
+        if (versions == null) return null;
+        for (String version : versions) {
+            try {
+                String candidate = normalizeVersion(version);
+                if (best == null || compareVersions(best, candidate) < 0) best = candidate;
+            } catch (IllegalArgumentException ignored) {
+                // Ignore missing or invalid versions.
+            }
+        }
+        return best;
     }
+
+    /**
+     * Normalizes a version by removing its optional prefix and build metadata.
+     *
+     * @param value The version to normalize.
+     * @return The version number with any pre-release suffix.
+     * @throws IllegalArgumentException If the version is missing or invalid.
+     */
+    private String normalizeVersion(String value) {
+        Matcher matcher = versionMatcher(value);
+        return matcher.group(1) + (matcher.group(2) == null ? "" : "-" + matcher.group(2));
+    }
+
+    /**
+     * Validates a version and matches its components.
+     *
+     * @param value The version to validate.
+     * @return The matcher containing the version components.
+     * @throws IllegalArgumentException If the version is missing or invalid.
+     */
+    private Matcher versionMatcher(String value) {
+        if (value == null) throw new IllegalArgumentException("Missing version");
+        Matcher matcher = VERSION.matcher(value.trim());
+        if (!matcher.matches()) throw new IllegalArgumentException("Invalid version: " + value);
+        return matcher;
+    }
+
 }

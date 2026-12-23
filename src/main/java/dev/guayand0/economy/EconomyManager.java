@@ -29,6 +29,7 @@ public class EconomyManager {
     private final Map<String, UUID> knownPlayersByName = new ConcurrentHashMap<>();
     private final Map<String, String> knownPlayerDisplayNames = new ConcurrentHashMap<>();
     private final Map<String, String> registeredPlayerDisplayNames = new ConcurrentHashMap<>();
+    private final Map<UUID, String> storedPlayerNames = new ConcurrentHashMap<>();
 
     public EconomyManager(Plugin plugin) {
         this.plugin = plugin;
@@ -40,10 +41,10 @@ public class EconomyManager {
         storage.close();
     }
 
-    public boolean loadPlayerEconomy(Player player) {
+    public synchronized boolean loadPlayerEconomy(Player player) {
         cachePlayer(player);
         boolean created = storage.createAccount(player.getUniqueId());
-        storage.updatePlayerName(player.getUniqueId(), player.getName());
+        updateNameIfChanged(player);
         markRegisteredPlayer(player);
         if (usesLocalBalanceCache()) {
             cachedBalances.put(player.getUniqueId(), storage.getBalance(player.getUniqueId()));
@@ -58,10 +59,9 @@ public class EconomyManager {
         savePlayerEconomy(player.getUniqueId());
     }
 
-    public void savePlayerEconomy(UUID uuid) {
-        if (usesLocalBalanceCache()) {
-            storage.setBalance(uuid, getBalance(uuid));
-        }
+    public synchronized void savePlayerEconomy(UUID uuid) {
+        // Writes are persisted immediately. Discard the cached copy on logout.
+        cachedBalances.remove(uuid);
     }
 
     public void saveOnlinePlayers() {
@@ -100,11 +100,11 @@ public class EconomyManager {
         return storage.hasAccount(player.getUniqueId());
     }
 
-    public boolean createAccount(OfflinePlayer player) {
+    public synchronized boolean createAccount(OfflinePlayer player) {
         cachePlayer(player);
         boolean created = storage.createAccount(player.getUniqueId());
         if (player.getName() != null && !player.getName().isEmpty()) {
-            storage.updatePlayerName(player.getUniqueId(), player.getName());
+            updateNameIfChanged(player);
         }
         markRegisteredPlayer(player);
         if (player.isOnline() && usesLocalBalanceCache()) {
@@ -119,7 +119,7 @@ public class EconomyManager {
         return getBalance(player.getUniqueId());
     }
 
-    public BigDecimal getBalance(UUID uuid) {
+    public synchronized BigDecimal getBalance(UUID uuid) {
         if (usesLocalBalanceCache()) {
             BigDecimal cachedBalance = cachedBalances.get(uuid);
             if (cachedBalance != null) {
@@ -134,7 +134,7 @@ public class EconomyManager {
         return storage.getBalance(uuid);
     }
 
-    public void setBalance(OfflinePlayer player, BigDecimal amount) {
+    public synchronized void setBalance(OfflinePlayer player, BigDecimal amount) {
         cachePlayer(player);
         BigDecimal normalizedAmount = Money.requireValid(amount);
         storage.setBalance(player.getUniqueId(), normalizedAmount);
@@ -145,23 +145,43 @@ public class EconomyManager {
             cachedBalances.remove(player.getUniqueId());
         }
         if (player.getName() != null && !player.getName().isEmpty()) {
-            storage.updatePlayerName(player.getUniqueId(), player.getName());
+            updateNameIfChanged(player);
         }
     }
 
-    public boolean canAddBalance(OfflinePlayer player, BigDecimal amount) {
-        return Money.isValid(amount) && Money.isValid(getBalance(player).add(amount));
+    public synchronized boolean addBalance(OfflinePlayer player, BigDecimal amount) {
+        return adjustBalance(player, amount, true) == StorageBackend.BalanceChange.SUCCESS;
     }
 
-    public void addBalance(OfflinePlayer player, BigDecimal amount) {
-        setBalance(player, getBalance(player).add(Money.requireValid(amount)));
+    public synchronized boolean removeBalance(OfflinePlayer player, BigDecimal amount) {
+        return adjustBalance(player, amount, false) == StorageBackend.BalanceChange.SUCCESS;
     }
 
-    public boolean removeBalance(OfflinePlayer player, BigDecimal amount) {
-        BigDecimal balance = getBalance(player);
-        if (!Money.isValid(amount) || amount.compareTo(balance) > 0) return false;
-        setBalance(player, balance.subtract(amount));
-        return true;
+    private StorageBackend.BalanceChange adjustBalance(OfflinePlayer player, BigDecimal amount, boolean deposit) {
+        if (!Money.isValid(amount)) return StorageBackend.BalanceChange.LIMIT_EXCEEDED;
+        StorageBackend.BalanceChange result = storage.adjustBalance(player.getUniqueId(), amount, deposit);
+        cachedBalances.remove(player.getUniqueId());
+        if (result == StorageBackend.BalanceChange.SUCCESS) {
+            cachePlayer(player);
+            markRegisteredPlayer(player);
+        }
+        return result;
+    }
+
+    public synchronized StorageBackend.BalanceChange transfer(OfflinePlayer from, OfflinePlayer to, BigDecimal amount) {
+        StorageBackend.BalanceChange result = storage.transfer(from.getUniqueId(), to.getUniqueId(), amount);
+        cachedBalances.remove(from.getUniqueId());
+        cachedBalances.remove(to.getUniqueId());
+        return result;
+    }
+
+    private void updateNameIfChanged(OfflinePlayer player) {
+        String name = player.getName();
+        if (name == null || name.isEmpty()) return;
+        UUID uuid = player.getUniqueId();
+        if (name.equals(storedPlayerNames.get(uuid))) return;
+        storage.updatePlayerName(uuid, name);
+        storedPlayerNames.put(uuid, name);
     }
 
     public List<String> getKnownPlayerNames() {
@@ -235,9 +255,7 @@ public class EconomyManager {
         }
 
         boolean includeZeroBalances = plugin.getConfig().getBoolean("config.top-include-zero-balances", true);
-        int fetchLimit = includeZeroBalances ? requestedAmount : Math.max(requestedAmount, storage.getRegisteredAccountCount());
-
-        List<StorageBackend.AccountBalance> topBalances = storage.getTopBalances(fetchLimit);
+        List<StorageBackend.AccountBalance> topBalances = storage.getTopBalances(requestedAmount);
         if (topBalances.isEmpty()) {
             return Collections.emptyList();
         }
@@ -319,14 +337,6 @@ public class EconomyManager {
     }
 
     private void refreshRegisteredPlayers() {
-        for (Map.Entry<String, UUID> entry : knownPlayersByName.entrySet()) {
-            if (storage.hasAccount(entry.getValue())) {
-                String displayName = knownPlayerDisplayNames.get(entry.getKey());
-                if (displayName != null && !displayName.isEmpty()) {
-                    registeredPlayerDisplayNames.put(entry.getKey(), displayName);
-                }
-            }
-        }
         cacheRegisteredPlayers();
     }
 

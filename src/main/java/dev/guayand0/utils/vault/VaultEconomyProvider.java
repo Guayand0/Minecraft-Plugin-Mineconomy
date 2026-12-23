@@ -163,11 +163,10 @@ public class VaultEconomyProvider extends AbstractEconomy {
         }
 
         BigDecimal value = Money.fromVault(amount);
-        if (value == null || !economyManager.canAddBalance(player, value)) {
+        if (value == null || !economyManager.addBalance(player, value)) {
             return response(amount, economyManager.getBalance(player).doubleValue(), EconomyResponse.ResponseType.FAILURE, "Cannot deposit invalid amount");
         }
 
-        economyManager.addBalance(player, value);
         return response(amount, economyManager.getBalance(player).doubleValue(), EconomyResponse.ResponseType.SUCCESS, null);
     }
 

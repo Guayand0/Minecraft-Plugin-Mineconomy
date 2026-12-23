@@ -30,7 +30,7 @@ public abstract class AbstractStorageBackend implements StorageBackend {
     }
 
     @Override
-    public final boolean hasAccount(UUID uuid) {
+    public final synchronized boolean hasAccount(UUID uuid) {
         long startedAt = System.nanoTime();
         try {
             return doHasAccount(uuid);
@@ -40,7 +40,7 @@ public abstract class AbstractStorageBackend implements StorageBackend {
     }
 
     @Override
-    public final boolean createAccount(UUID uuid) {
+    public final synchronized boolean createAccount(UUID uuid) {
         long startedAt = System.nanoTime();
         try {
             return doCreateAccount(uuid);
@@ -50,7 +50,7 @@ public abstract class AbstractStorageBackend implements StorageBackend {
     }
 
     @Override
-    public final void updatePlayerName(UUID uuid, String playerName) {
+    public final synchronized void updatePlayerName(UUID uuid, String playerName) {
         if (playerName == null || playerName.trim().isEmpty()) {
             return;
         }
@@ -64,7 +64,7 @@ public abstract class AbstractStorageBackend implements StorageBackend {
     }
 
     @Override
-    public final BigDecimal getBalance(UUID uuid) {
+    public final synchronized BigDecimal getBalance(UUID uuid) {
         long startedAt = System.nanoTime();
         try {
             return Money.fromStorage(doGetBalance(uuid));
@@ -74,7 +74,7 @@ public abstract class AbstractStorageBackend implements StorageBackend {
     }
 
     @Override
-    public final void setBalance(UUID uuid, BigDecimal amount) {
+    public final synchronized void setBalance(UUID uuid, BigDecimal amount) {
         long startedAt = System.nanoTime();
         try {
             doSetBalance(uuid, Money.requireValid(amount));
@@ -84,7 +84,62 @@ public abstract class AbstractStorageBackend implements StorageBackend {
     }
 
     @Override
-    public final List<AccountBalance> getTopBalances(int limit) {
+    public final synchronized BalanceChange adjustBalance(UUID uuid, BigDecimal amount, boolean deposit) {
+        amount = Money.requireValid(amount);
+        long startedAt = System.nanoTime();
+        try {
+            return doAdjustBalance(uuid, amount, deposit);
+        } finally {
+            recordWriteStorageOperation(startedAt);
+        }
+    }
+
+    @Override
+    public final synchronized BalanceChange transfer(UUID from, UUID to, BigDecimal amount) {
+        amount = Money.requireValid(amount);
+        if (from.equals(to)) {
+            throw new IllegalArgumentException("Cannot transfer to the same account");
+        }
+        long startedAt = System.nanoTime();
+        try {
+            return doTransfer(from, to, amount);
+        } finally {
+            recordWriteStorageOperation(startedAt);
+        }
+    }
+
+    protected BalanceChange doAdjustBalance(UUID uuid, BigDecimal amount, boolean deposit) {
+        BigDecimal current = Money.fromStorage(doGetBalance(uuid));
+        BigDecimal next = deposit ? current.add(amount) : current.subtract(amount);
+        if (next.signum() < 0) return BalanceChange.INSUFFICIENT_FUNDS;
+        if (!Money.isValid(next)) return BalanceChange.LIMIT_EXCEEDED;
+        if (amount.signum() != 0) doSetBalance(uuid, next);
+        return BalanceChange.SUCCESS;
+    }
+
+    protected BalanceChange doTransfer(UUID from, UUID to, BigDecimal amount) {
+        BigDecimal sender = Money.fromStorage(doGetBalance(from));
+        BigDecimal recipient = Money.fromStorage(doGetBalance(to));
+        if (sender.compareTo(amount) < 0) return BalanceChange.INSUFFICIENT_FUNDS;
+        BigDecimal next = recipient.add(amount);
+        if (!Money.isValid(next)) return BalanceChange.LIMIT_EXCEEDED;
+        if (amount.signum() == 0) return BalanceChange.SUCCESS;
+        doSetBalance(from, sender.subtract(amount));
+        try {
+            doSetBalance(to, next);
+        } catch (RuntimeException exception) {
+            try {
+                doSetBalance(from, sender);
+            } catch (RuntimeException rollbackException) {
+                exception.addSuppressed(rollbackException);
+            }
+            throw exception;
+        }
+        return BalanceChange.SUCCESS;
+    }
+
+    @Override
+    public final synchronized List<AccountBalance> getTopBalances(int limit) {
         long startedAt = System.nanoTime();
         try {
             return doGetTopBalances(limit);
@@ -94,7 +149,7 @@ public abstract class AbstractStorageBackend implements StorageBackend {
     }
 
     @Override
-    public final List<AccountBalance> getRegisteredAccounts() {
+    public final synchronized List<AccountBalance> getRegisteredAccounts() {
         long startedAt = System.nanoTime();
         try {
             return doGetRegisteredAccounts();
@@ -104,7 +159,7 @@ public abstract class AbstractStorageBackend implements StorageBackend {
     }
 
     @Override
-    public final int getRegisteredAccountCount() {
+    public final synchronized int getRegisteredAccountCount() {
         long startedAt = System.nanoTime();
         try {
             return doGetRegisteredAccountCount();
