@@ -9,6 +9,9 @@ description: This plugin adds a simple economy.
 load: STARTUP
 loadbefore: [ MineBank ]
 
+libraries:
+  - com.mysql:mysql-connector-j:26.10.0
+
 depend:
   - Vault
 softdepend:
