@@ -18,12 +18,12 @@ public class MineconomyCommand implements CommandExecutor {
 
         try {
             if (!sender.hasPermission(plugin.pluginName + ".admin")) {
-                plugin.sendMessage(sender, "messages.help", plugin.placeholders);
+                plugin.getSendMessage().sendMessage(sender, "messages.help", plugin.getPlaceholders());
                 return true;
             }
 
             if (args.length == 0) {
-                plugin.sendMessage(sender, "messages.admin-help", plugin.placeholders);
+                plugin.getSendMessage().sendMessage(sender, "messages.admin-help", plugin.getPlaceholders());
                 return true;
             }
 
@@ -31,26 +31,26 @@ public class MineconomyCommand implements CommandExecutor {
 
                 case "reload":
                     plugin.saveDefaultConfig();
-                    plugin.syncConfigDefaults();
+                    plugin.getConfigurationManager().syncConfigDefaults();
                     plugin.reloadConfig();
-                    plugin.reloadMessages();
-                    plugin.registrarPluginPlaceholders();
-                    plugin.sendMessage(sender, "messages.reload", plugin.placeholders);
+                    plugin.getConfigurationManager().reloadMessages();
+                    plugin.getPluginVariables().refresh(plugin);
+                    plugin.getSendMessage().sendMessage(sender, "messages.reload", plugin.getPlaceholders());
                     return true;
 
                 case "info":
-                    plugin.registrarPluginPlaceholders();
-                    plugin.sendMessage(sender, "messages.info", plugin.placeholders);
+                    plugin.getPluginVariables().refresh(plugin);
+                    plugin.getSendMessage().sendMessage(sender, "messages.info", plugin.getPlaceholders());
                     return true;
 
                 default:
-                    plugin.sendMessage(sender, "messages.admin-help", plugin.placeholders);
+                    plugin.getSendMessage().sendMessage(sender, "messages.admin-help", plugin.getPlaceholders());
                     return true;
             }
 
         } catch (Exception e) {
             e.printStackTrace();
-            plugin.sendMessage(sender, "messages.command-error", plugin.placeholders);
+            plugin.getSendMessage().sendMessage(sender, "messages.command-error", plugin.getPlaceholders());
         }
         
         return true;

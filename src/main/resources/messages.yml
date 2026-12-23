@@ -23,22 +23,20 @@
 messages:
 
   admin-help:
-    - '&b<---- &aADMIN COMMANDS &b--------------------------------->'
+    - '&b<---- &aADMIN COMMANDS &b---------------------------------->'
     - '&6/mineconomy help &7- Show all plugin commands'
     - '&6/mineconomy reload &7- Reload the plugin'
     - '&6/mineconomy info &7- Show plugin information'
     - '&7Aliases: &6mineconomy&7, &6mineco'
-    - '&e/balance&7, &e/money &7- Show your economy balance'
-    - '&e/meco&7, &e/meco money &7- Show your economy balance'
-    - '&e/money <player> &7- Show player economy balance'
-    - '&e/money top [amount] &7- Show the top balance of selected amount'
-    - '&e/meco money <player> &7- Show player economy balance'
     - '&e/meco set <player> <amount> &7- Set player economy balance'
     - '&e/meco add <player> <amount> &7- Add money to a player'
     - '&e/meco take <player> <amount> &7- Take money from a player'
-    - '&e/pay <player> <amount> &7- Send money to another player'
     - '&7Aliases: &emeco&7, &eeco'
-    - '&7Aliases: &ebalance&7, &emoney'
+    - '&a/money &7- Show your economy balance'
+    - '&a/money <player> &7- Show player economy balance'
+    - '&a/money top [amount] &7- Show the top balance of selected amount'
+    - '&a/pay <player> <amount> &7- Send money to another player'
+    - '&7Aliases: &amoney&7, &abalance'
     - '&b<----------------------------------------------------->'
 
   help:

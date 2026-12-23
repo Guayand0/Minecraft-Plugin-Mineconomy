@@ -1,5 +1,7 @@
 package dev.guayand0.economy.backend.sql;
 
+import java.math.BigDecimal;
+import dev.guayand0.economy.Money;
 import dev.guayand0.economy.backend.AbstractStorageBackend;
 import dev.guayand0.economy.type.StorageType;
 import org.bukkit.plugin.Plugin;
@@ -91,7 +93,7 @@ public class MysqlEconomyStorage extends AbstractStorageBackend {
     }
 
     @Override
-    protected double doGetBalance(UUID uuid) {
+    protected BigDecimal doGetBalance(UUID uuid) {
         synchronized (mysqlLock) {
             try {
                 PreparedStatement statement = getMysqlSelectBalanceStatement();
@@ -99,26 +101,26 @@ public class MysqlEconomyStorage extends AbstractStorageBackend {
                 try (ResultSet resultSet = statement.executeQuery()) {
                     if (resultSet.next()) {
                         knownAccounts.add(uuid);
-                        return resultSet.getDouble("balance");
+                        return resultSet.getBigDecimal("balance");
                     }
                 }
             } catch (SQLException exception) {
-                return retryMysqlDoubleOperation(() -> doGetBalance(uuid), exception, "Could not read player economy from MYSQL storage");
+                return retryMysqlDecimalOperation(() -> doGetBalance(uuid), exception, "Could not read player economy from MYSQL storage");
             }
 
             doCreateAccount(uuid);
             knownAccounts.add(uuid);
-            return 0.0D;
+            return BigDecimal.ZERO;
         }
     }
 
     @Override
-    protected void doSetBalance(UUID uuid, double amount) {
+    protected void doSetBalance(UUID uuid, BigDecimal amount) {
         synchronized (mysqlLock) {
             try {
                 PreparedStatement statement = getMysqlWriteBalanceStatement();
                 statement.setString(1, uuid.toString());
-                statement.setDouble(2, amount);
+                statement.setBigDecimal(2, amount);
                 statement.executeUpdate();
                 knownAccounts.add(uuid);
             } catch (SQLException exception) {
@@ -157,7 +159,7 @@ public class MysqlEconomyStorage extends AbstractStorageBackend {
                     while (resultSet.next()) {
                         UUID uuid = UUID.fromString(resultSet.getString("uuid"));
                         knownAccounts.add(uuid);
-                        topBalances.add(new AccountBalance(uuid, resultSet.getString("player_name"), resultSet.getDouble("balance")));
+                        topBalances.add(new AccountBalance(uuid, resultSet.getString("player_name"), resultSet.getBigDecimal("balance")));
                     }
                 }
                 return topBalances;
@@ -177,7 +179,7 @@ public class MysqlEconomyStorage extends AbstractStorageBackend {
                     while (resultSet.next()) {
                         UUID uuid = UUID.fromString(resultSet.getString("uuid"));
                         knownAccounts.add(uuid);
-                        accounts.add(new AccountBalance(uuid, resultSet.getString("player_name"), resultSet.getDouble("balance")));
+                        accounts.add(new AccountBalance(uuid, resultSet.getString("player_name"), resultSet.getBigDecimal("balance")));
                     }
                 }
                 return accounts;
@@ -229,7 +231,7 @@ public class MysqlEconomyStorage extends AbstractStorageBackend {
         }
     }
 
-    public double getBalanceFromTable(String tableName, UUID uuid) {
+    public BigDecimal getBalanceFromTable(String tableName, UUID uuid) {
         String normalizedTableName = MysqlStorageSettings.forTable(plugin, tableName).getTableName();
         synchronized (mysqlLock) {
             try {
@@ -237,12 +239,12 @@ public class MysqlEconomyStorage extends AbstractStorageBackend {
                 statement.setString(1, uuid.toString());
                 try (ResultSet resultSet = statement.executeQuery()) {
                     markLookupHealthy();
-                    return resultSet.next() ? resultSet.getDouble("balance") : 0.0D;
+                    return resultSet.next() ? Money.fromStorage(resultSet.getBigDecimal("balance")) : BigDecimal.ZERO;
                 }
             } catch (SQLException exception) {
                 resetMysqlConnection();
                 logLookupFailure("balance lookup", normalizedTableName, exception);
-                return 0.0D;
+                return BigDecimal.ZERO;
             }
         }
     }
@@ -262,7 +264,7 @@ public class MysqlEconomyStorage extends AbstractStorageBackend {
                     while (resultSet.next()) {
                         topBalances.add(new MysqlTopEntry(
                                 resultSet.getString("player_name"),
-                                resultSet.getDouble("balance")
+                                resultSet.getBigDecimal("balance")
                         ));
                     }
                 }
@@ -276,17 +278,44 @@ public class MysqlEconomyStorage extends AbstractStorageBackend {
         }
     }
 
+    public int getRegisteredAccountCountFromTable(String tableName) {
+        String normalizedTableName = MysqlStorageSettings.forTable(plugin, tableName).getTableName();
+        synchronized (mysqlLock) {
+            try (PreparedStatement statement = getMysqlConnection().prepareStatement(
+                    "SELECT COUNT(*) FROM " + normalizedTableName
+            ); ResultSet resultSet = statement.executeQuery()) {
+                markLookupHealthy();
+                return resultSet.next() ? resultSet.getInt(1) : 0;
+            } catch (SQLException exception) {
+                resetMysqlConnection();
+                logLookupFailure("registered account count lookup", normalizedTableName, exception);
+                return 0;
+            }
+        }
+    }
+
     private void initialize() {
         String sql = "CREATE TABLE IF NOT EXISTS " + settings.getTableName() + " (" +
                 "uuid CHAR(36) PRIMARY KEY," +
                 "player_name VARCHAR(16) DEFAULT NULL," +
-                "balance DOUBLE NOT NULL DEFAULT 0" +
+                "balance DECIMAL(16,2) NOT NULL DEFAULT 0" +
                 ")";
 
         try {
             try (Statement statement = getMysqlConnection().createStatement()) {
                 statement.executeUpdate(sql);
                 ensurePlayerNameColumn(statement);
+                boolean migrate;
+                try (ResultSet columns = statement.executeQuery("SELECT balance FROM " + settings.getTableName() + " WHERE 1=0")) {
+                    java.sql.ResultSetMetaData meta = columns.getMetaData();
+                    migrate = meta.getColumnType(1) != java.sql.Types.DECIMAL
+                            || meta.getScale(1) < Money.SCALE || meta.getPrecision(1) - meta.getScale(1) < Money.MAX.precision();
+                }
+                if (migrate) {
+                    // Preserve legacy values during conversion. Apply the cap and scale when reading.
+                    statement.executeUpdate("ALTER TABLE " + settings.getTableName()
+                            + " MODIFY COLUMN balance DECIMAL(49,30) NOT NULL DEFAULT 0");
+                }
             }
             initializeMysqlStatements();
         } catch (Exception exception) {
@@ -456,14 +485,14 @@ public class MysqlEconomyStorage extends AbstractStorageBackend {
         }
     }
 
-    private double retryMysqlDoubleOperation(SqlDoubleSupplier supplier, SQLException cause, String message) {
+    private BigDecimal retryMysqlDecimalOperation(SqlDecimalSupplier supplier, SQLException cause, String message) {
         try {
             resetMysqlConnection();
             return supplier.get();
         } catch (SQLException retryException) {
             retryException.addSuppressed(cause);
             logLookupFailure(message, settings.getTableName(), retryException);
-            return 0.0D;
+            return BigDecimal.ZERO;
         }
     }
 
@@ -592,24 +621,24 @@ public class MysqlEconomyStorage extends AbstractStorageBackend {
 
     public static final class MysqlTopEntry {
         private final String playerName;
-        private final double balance;
+        private final BigDecimal balance;
 
-        public MysqlTopEntry(String playerName, double balance) {
+        public MysqlTopEntry(String playerName, BigDecimal balance) {
             this.playerName = playerName;
-            this.balance = balance;
+            this.balance = Money.fromStorage(balance);
         }
 
         public String getPlayerName() {
             return playerName;
         }
 
-        public double getBalance() {
+        public BigDecimal getBalance() {
             return balance;
         }
     }
 
-    private interface SqlDoubleSupplier {
-        double get() throws SQLException;
+    private interface SqlDecimalSupplier {
+        BigDecimal get() throws SQLException;
     }
 
     private interface SqlBooleanSupplier {

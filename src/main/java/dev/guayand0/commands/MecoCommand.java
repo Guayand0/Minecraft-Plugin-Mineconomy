@@ -1,6 +1,9 @@
 package dev.guayand0.commands;
 
+import java.math.BigDecimal;
+import dev.guayand0.economy.Money;
 import dev.guayand0.Mineconomy;
+import dev.guayand0.utils.EconomyPlaceholders;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
@@ -32,7 +35,7 @@ public class MecoCommand extends AbstractBalanceCommand {
             }
 
             if (!isAdmin) {
-                plugin.sendMessage(sender, "messages.help", ph);
+                plugin.getSendMessage().sendMessage(sender, "messages.help", ph);
                 return true;
             }
 
@@ -44,13 +47,13 @@ public class MecoCommand extends AbstractBalanceCommand {
                 case "take":
                     return handleTransaction(sender, args, false);
                 default:
-                    plugin.sendMessage(sender, "messages.admin-help", ph);
+                    plugin.getSendMessage().sendMessage(sender, "messages.admin-help", ph);
                     return true;
             }
 
         } catch (Exception e) {
             e.printStackTrace();
-            plugin.sendMessage(sender, "messages.command-error", ph);
+            plugin.getSendMessage().sendMessage(sender, "messages.command-error", ph);
         }
 
         return true;
@@ -67,7 +70,7 @@ public class MecoCommand extends AbstractBalanceCommand {
 
         if ("top".equalsIgnoreCase(args[1])) {
             if (!sender.hasPermission("mineconomy.use.top")) {
-                plugin.sendMessage(sender, "messages.no-permission", ph);
+                plugin.getSendMessage().sendMessage(sender, "messages.no-permission", ph);
                 return true;
             }
             int topSize = args.length >= 3 ? parseTopSize(args[2]) : DEFAULT_TOP_SIZE;
@@ -75,7 +78,7 @@ public class MecoCommand extends AbstractBalanceCommand {
         }
 
         if (!isAdmin) {
-            plugin.sendMessage(sender, "messages.no-permission", ph);
+            plugin.getSendMessage().sendMessage(sender, "messages.no-permission", ph);
             return true;
         }
 
@@ -84,15 +87,15 @@ public class MecoCommand extends AbstractBalanceCommand {
 
     private boolean handleSet(CommandSender sender, String[] args) {
         if (args.length < 3) {
-            plugin.sendMessage(sender, "messages.admin-help", ph);
+            plugin.getSendMessage().sendMessage(sender, "messages.admin-help", ph);
             return true;
         }
 
         OfflinePlayer target = resolveTarget(sender, args[1]);
         if (target == null) return true;
 
-        double amount = parseAmount(sender, args[2]);
-        if (amount < 0) {
+        BigDecimal amount = parseAmount(sender, args[2]);
+        if (amount == null) {
             return true;
         }
 
@@ -105,27 +108,31 @@ public class MecoCommand extends AbstractBalanceCommand {
 
     private boolean handleTransaction(CommandSender sender, String[] args, boolean deposit) {
         if (args.length < 3) {
-            plugin.sendMessage(sender, "messages.admin-help", ph);
+            plugin.getSendMessage().sendMessage(sender, "messages.admin-help", ph);
             return true;
         }
 
         OfflinePlayer target = resolveTarget(sender, args[1]);
         if (target == null) return true;
 
-        double amount = parseAmount(sender, args[2]);
-        if (amount < 0) {
+        BigDecimal amount = parseAmount(sender, args[2]);
+        if (amount == null) {
             return true;
         }
 
         boolean success = true;
         if (deposit) {
+            if (!plugin.getEconomyManager().canAddBalance(target, amount)) {
+                plugin.getSendMessage().sendMessage(sender, "messages.invalid-amount", ph);
+                return true;
+            }
             plugin.getEconomyManager().addBalance(target, amount);
         } else {
             success = plugin.getEconomyManager().removeBalance(target, amount);
         }
 
         if (!success) {
-            plugin.sendMessage(sender, "messages.balance.insufficient-target", ph);
+            plugin.getSendMessage().sendMessage(sender, "messages.balance.insufficient-target", ph);
             return true;
         }
 
@@ -140,44 +147,43 @@ public class MecoCommand extends AbstractBalanceCommand {
     private OfflinePlayer resolveTarget(CommandSender sender, String targetName) {
         OfflinePlayer target = plugin.getEconomyManager().findPlayer(targetName);
         if (target == null) {
-            ph.put("%target%", targetName);
-            plugin.sendMessage(sender, "messages.player-not-found", ph);
+            EconomyPlaceholders.putTarget(ph, targetName);
+            plugin.getSendMessage().sendMessage(sender, "messages.player-not-found", ph);
         }
 
         return target;
     }
 
-    private void notifyAdminChange(CommandSender sender, String path, OfflinePlayer target, double amount) {
-        ph.put("%target%", target.getName());
-        ph.put("%amount%", amountFormat.format(amount));
-        ph.put("%amount_short%", plugin.formatShortAmount(amount));
-        plugin.sendMessage(sender, path, ph);
+    private void notifyAdminChange(CommandSender sender, String path, OfflinePlayer target, BigDecimal amount) {
+        EconomyPlaceholders.putTarget(ph, target.getName() != null ? target.getName()
+                : plugin.getEconomyManager().getDisplayName(target.getUniqueId()));
+        EconomyPlaceholders.putAmount(ph, plugin.getAmountFormatter(), amount);
+        plugin.getSendMessage().sendMessage(sender, path, ph);
     }
 
-    private void notifyTarget(OfflinePlayer target, String path, double amount) {
+    private void notifyTarget(OfflinePlayer target, String path, BigDecimal amount) {
         if (!plugin.getConfig().getBoolean("config.notify-target-balance-changes", false)) {
             return;
         }
 
         if (target.isOnline() && target.getPlayer() != null) {
-            ph.put("%amount%", amountFormat.format(amount));
-            ph.put("%amount_short%", plugin.formatShortAmount(amount));
-            plugin.sendMessage(target.getPlayer(), path, ph);
+            EconomyPlaceholders.putAmount(ph, plugin.getAmountFormatter(), amount);
+            plugin.getSendMessage().sendMessage(target.getPlayer(), path, ph);
         }
     }
 
-    private double parseAmount(CommandSender sender, String rawAmount) {
+    private BigDecimal parseAmount(CommandSender sender, String rawAmount) {
         try {
-            double amount = Double.parseDouble(rawAmount);
-            if (amount < 0) {
-                plugin.sendMessage(sender, "messages.invalid-amount", ph);
-                return -1;
+            BigDecimal amount = new BigDecimal(rawAmount).stripTrailingZeros();
+            if (!Money.isValid(amount)) {
+                plugin.getSendMessage().sendMessage(sender, "messages.invalid-amount", ph);
+                return null;
             }
 
             return amount;
         } catch (NumberFormatException exception) {
-            plugin.sendMessage(sender, "messages.invalid-amount", ph);
-            return -1;
+            plugin.getSendMessage().sendMessage(sender, "messages.invalid-amount", ph);
+            return null;
         }
     }
 

@@ -1,5 +1,7 @@
 package dev.guayand0.economy.backend;
 
+import java.math.BigDecimal;
+import dev.guayand0.economy.Money;
 import dev.guayand0.economy.type.StorageType;
 
 import java.util.List;
@@ -14,9 +16,9 @@ public interface StorageBackend {
 
     void updatePlayerName(UUID uuid, String playerName);
 
-    double getBalance(UUID uuid);
+    BigDecimal getBalance(UUID uuid);
 
-    void setBalance(UUID uuid, double amount);
+    void setBalance(UUID uuid, BigDecimal amount);
 
     double getTotalStorageAverageMillis();
 
@@ -41,12 +43,12 @@ public interface StorageBackend {
     final class AccountBalance {
         private final UUID uuid;
         private final String playerName;
-        private final double balance;
+        private final BigDecimal balance;
 
-        public AccountBalance(UUID uuid, String playerName, double balance) {
+        public AccountBalance(UUID uuid, String playerName, BigDecimal balance) {
             this.uuid = uuid;
             this.playerName = playerName;
-            this.balance = balance;
+            this.balance = Money.fromStorage(balance);
         }
 
         public UUID getUuid() {
@@ -57,7 +59,7 @@ public interface StorageBackend {
             return playerName;
         }
 
-        public double getBalance() {
+        public BigDecimal getBalance() {
             return balance;
         }
     }

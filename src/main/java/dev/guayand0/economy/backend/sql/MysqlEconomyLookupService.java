@@ -1,5 +1,6 @@
 package dev.guayand0.economy.backend.sql;
 
+import java.math.BigDecimal;
 import dev.guayand0.economy.EconomyManager;
 
 import java.util.ArrayList;
@@ -14,7 +15,7 @@ public class MysqlEconomyLookupService implements AutoCloseable {
         this.economyManager = economyManager;
     }
 
-    public double getBalance(String tableName, UUID uuid) {
+    public BigDecimal getBalance(String tableName, UUID uuid) {
         return economyManager.getMysqlBalanceFromTable(tableName, uuid);
     }
 
@@ -30,15 +31,19 @@ public class MysqlEconomyLookupService implements AutoCloseable {
         return topBalances;
     }
 
+    public int getRegisteredAccountCount(String tableName) {
+        return economyManager.getMysqlRegisteredAccountCountFromTable(tableName);
+    }
+
     @Override
     public void close() {
     }
 
     public static final class TopBalanceEntry {
         private final String playerName;
-        private final double balance;
+        private final BigDecimal balance;
 
-        public TopBalanceEntry(String playerName, double balance) {
+        public TopBalanceEntry(String playerName, BigDecimal balance) {
             this.playerName = playerName;
             this.balance = balance;
         }
@@ -47,7 +52,7 @@ public class MysqlEconomyLookupService implements AutoCloseable {
             return playerName;
         }
 
-        public double getBalance() {
+        public BigDecimal getBalance() {
             return balance;
         }
     }

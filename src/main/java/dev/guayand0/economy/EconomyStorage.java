@@ -1,5 +1,6 @@
 package dev.guayand0.economy;
 
+import java.math.BigDecimal;
 import dev.guayand0.economy.backend.StorageBackend;
 import dev.guayand0.economy.type.StorageType;
 import dev.guayand0.economy.backend.file.JsonEconomyStorage;
@@ -16,7 +17,11 @@ public class EconomyStorage {
     private final StorageBackend backend;
 
     public EconomyStorage(Plugin plugin) {
-        StorageType configuredType = StorageType.fromConfig(plugin.getConfig().getString("config.storage.type", "SQLITE"));
+        String requestedType = plugin.getConfig().getString("config.storage.type", "SQLITE");
+        StorageType configuredType = StorageType.fromConfig(requestedType);
+        if (configuredType == StorageType.SQLITE && "JSON".equalsIgnoreCase(requestedType.trim())) {
+            plugin.getLogger().warning("JSON storage is unavailable on Minecraft 1.7.10. Using SQLite instead.");
+        }
         StorageBackend createdBackend;
 
         try {
@@ -45,11 +50,11 @@ public class EconomyStorage {
         backend.updatePlayerName(uuid, playerName);
     }
 
-    public double getBalance(UUID uuid) {
+    public BigDecimal getBalance(UUID uuid) {
         return backend.getBalance(uuid);
     }
 
-    public void setBalance(UUID uuid, double amount) {
+    public void setBalance(UUID uuid, BigDecimal amount) {
         backend.setBalance(uuid, amount);
     }
 
@@ -100,7 +105,7 @@ public class EconomyStorage {
         return 0;
     }
 
-    public double getMysqlBalanceFromTable(String tableName, UUID uuid) {
+    public BigDecimal getMysqlBalanceFromTable(String tableName, UUID uuid) {
         if (backend instanceof MysqlEconomyStorage) {
             return ((MysqlEconomyStorage) backend).getBalanceFromTable(tableName, uuid);
         }
@@ -110,6 +115,13 @@ public class EconomyStorage {
     public List<MysqlEconomyStorage.MysqlTopEntry> getMysqlTopBalancesFromTable(String tableName, int limit) {
         if (backend instanceof MysqlEconomyStorage) {
             return ((MysqlEconomyStorage) backend).getTopBalancesFromTable(tableName, limit);
+        }
+        throw new IllegalStateException("MYSQL table lookup is only available for MYSQL storage");
+    }
+
+    public int getMysqlRegisteredAccountCountFromTable(String tableName) {
+        if (backend instanceof MysqlEconomyStorage) {
+            return ((MysqlEconomyStorage) backend).getRegisteredAccountCountFromTable(tableName);
         }
         throw new IllegalStateException("MYSQL table lookup is only available for MYSQL storage");
     }

@@ -1,5 +1,7 @@
 package dev.guayand0.utils.vault;
 
+import java.math.BigDecimal;
+import dev.guayand0.economy.Money;
 import dev.guayand0.Mineconomy;
 import dev.guayand0.economy.EconomyManager;
 import net.milkbowl.vault.economy.AbstractEconomy;
@@ -7,7 +9,6 @@ import net.milkbowl.vault.economy.EconomyResponse;
 import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
 
-import java.text.DecimalFormat;
 import java.util.Collections;
 import java.util.List;
 
@@ -15,7 +16,6 @@ public class VaultEconomyProvider extends AbstractEconomy {
 
     private final Mineconomy plugin;
     private final EconomyManager economyManager;
-    private final DecimalFormat amountFormat = new DecimalFormat("0.00");
 
     public VaultEconomyProvider(Mineconomy plugin) {
         this.plugin = plugin;
@@ -39,12 +39,12 @@ public class VaultEconomyProvider extends AbstractEconomy {
 
     @Override
     public int fractionalDigits() {
-        return 2;
+        return Money.SCALE;
     }
 
     @Override
     public String format(double amount) {
-        return amountFormat.format(amount);
+        return plugin.getAmountFormatter().formatVault(amount);
     }
 
     @Override
@@ -84,7 +84,7 @@ public class VaultEconomyProvider extends AbstractEconomy {
 
     @Override
     public double getBalance(OfflinePlayer player) {
-        return player == null ? 0.0D : economyManager.getBalance(player);
+        return player == null ? 0.0D : economyManager.getBalance(player).doubleValue();
     }
 
     @Override
@@ -99,12 +99,13 @@ public class VaultEconomyProvider extends AbstractEconomy {
 
     @Override
     public boolean has(String playerName, double amount) {
-        return getBalance(playerName) >= amount;
+        return has(resolvePlayer(playerName), amount);
     }
 
     @Override
     public boolean has(OfflinePlayer player, double amount) {
-        return getBalance(player) >= amount;
+        BigDecimal value = Money.fromVault(amount);
+        return player != null && value != null && economyManager.getBalance(player).compareTo(value) >= 0;
     }
 
     @Override
@@ -128,15 +129,16 @@ public class VaultEconomyProvider extends AbstractEconomy {
             return response(0.0D, 0.0D, EconomyResponse.ResponseType.FAILURE, "Player not found");
         }
 
-        if (amount < 0.0D) {
-            return response(amount, economyManager.getBalance(player), EconomyResponse.ResponseType.FAILURE, "Cannot withdraw negative funds");
+        BigDecimal value = Money.fromVault(amount);
+        if (value == null) {
+            return response(amount, economyManager.getBalance(player).doubleValue(), EconomyResponse.ResponseType.FAILURE, "Cannot withdraw invalid amount");
         }
 
-        if (!economyManager.removeBalance(player, amount)) {
-            return response(amount, economyManager.getBalance(player), EconomyResponse.ResponseType.FAILURE, "Insufficient funds");
+        if (!economyManager.removeBalance(player, value)) {
+            return response(amount, economyManager.getBalance(player).doubleValue(), EconomyResponse.ResponseType.FAILURE, "Insufficient funds");
         }
 
-        return response(amount, economyManager.getBalance(player), EconomyResponse.ResponseType.SUCCESS, null);
+        return response(amount, economyManager.getBalance(player).doubleValue(), EconomyResponse.ResponseType.SUCCESS, null);
     }
 
     @Override
@@ -160,12 +162,13 @@ public class VaultEconomyProvider extends AbstractEconomy {
             return response(0.0D, 0.0D, EconomyResponse.ResponseType.FAILURE, "Player not found");
         }
 
-        if (amount < 0.0D) {
-            return response(amount, economyManager.getBalance(player), EconomyResponse.ResponseType.FAILURE, "Cannot deposit negative funds");
+        BigDecimal value = Money.fromVault(amount);
+        if (value == null || !economyManager.canAddBalance(player, value)) {
+            return response(amount, economyManager.getBalance(player).doubleValue(), EconomyResponse.ResponseType.FAILURE, "Cannot deposit invalid amount");
         }
 
-        economyManager.addBalance(player, amount);
-        return response(amount, economyManager.getBalance(player), EconomyResponse.ResponseType.SUCCESS, null);
+        economyManager.addBalance(player, value);
+        return response(amount, economyManager.getBalance(player).doubleValue(), EconomyResponse.ResponseType.SUCCESS, null);
     }
 
     @Override

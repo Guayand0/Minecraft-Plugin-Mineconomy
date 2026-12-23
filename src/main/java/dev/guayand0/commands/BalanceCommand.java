@@ -27,7 +27,7 @@ public class BalanceCommand extends AbstractBalanceCommand {
 
         if ("top".equalsIgnoreCase(args[0])) {
             if (!sender.hasPermission("mineconomy.use.top")) {
-                plugin.sendMessage(sender, "messages.no-permission", ph);
+                plugin.getSendMessage().sendMessage(sender, "messages.no-permission", ph);
                 return true;
             }
             int topSize = args.length >= 2 ? parseTopSize(args[1]) : DEFAULT_TOP_SIZE;
@@ -35,12 +35,12 @@ public class BalanceCommand extends AbstractBalanceCommand {
         }
 
         if (!isAdmin) {
-            plugin.sendMessage(sender, "messages.no-permission", ph);
+            plugin.getSendMessage().sendMessage(sender, "messages.no-permission", ph);
             return true;
         }
 
         if (args.length != 1) {
-            plugin.sendMessage(sender, "messages.admin-help", ph);
+            plugin.getSendMessage().sendMessage(sender, "messages.admin-help", ph);
             return true;
         }
 

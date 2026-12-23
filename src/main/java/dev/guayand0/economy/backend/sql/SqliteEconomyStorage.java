@@ -1,10 +1,13 @@
 package dev.guayand0.economy.backend.sql;
 
+import java.math.BigDecimal;
 import dev.guayand0.economy.backend.AbstractStorageBackend;
 import dev.guayand0.economy.type.StorageType;
 import org.bukkit.plugin.Plugin;
 
 import java.io.File;
+import java.nio.file.Files;
+import java.io.IOException;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -57,18 +60,18 @@ public class SqliteEconomyStorage extends AbstractStorageBackend {
             return false;
         }
 
-        doSetBalance(uuid, 0.0D);
+        doSetBalance(uuid, BigDecimal.ZERO);
         return true;
     }
 
     @Override
-    protected double doGetBalance(UUID uuid) {
+    protected BigDecimal doGetBalance(UUID uuid) {
         try {
             PreparedStatement statement = getSqliteSelectBalanceStatement();
             statement.setString(1, uuid.toString());
             try (ResultSet resultSet = statement.executeQuery()) {
                 if (resultSet.next()) {
-                    return resultSet.getDouble("balance");
+                    return readBalance(resultSet);
                 }
             }
         } catch (SQLException exception) {
@@ -76,16 +79,21 @@ public class SqliteEconomyStorage extends AbstractStorageBackend {
             throw new RuntimeException("Could not read player economy from SQLITE storage", exception);
         }
 
-        doSetBalance(uuid, 0.0D);
-        return 0.0D;
+        doSetBalance(uuid, BigDecimal.ZERO);
+        return BigDecimal.ZERO;
     }
 
     @Override
-    protected void doSetBalance(UUID uuid, double amount) {
+    protected void doSetBalance(UUID uuid, BigDecimal amount) {
         try {
             PreparedStatement statement = getSqliteWriteBalanceStatement();
             statement.setString(1, uuid.toString());
-            statement.setDouble(2, amount);
+            statement.setDouble(2, amount.doubleValue());
+            // Pad the integer part so equal REAL approximations sort by exact value.
+            String decimal = amount.toPlainString();
+            int point = decimal.indexOf('.');
+            int digits = point < 0 ? decimal.length() : point;
+            statement.setString(3, "0000000000000000000".substring(digits) + decimal);
             statement.executeUpdate();
         } catch (SQLException exception) {
             resetSqliteConnection();
@@ -121,7 +129,7 @@ public class SqliteEconomyStorage extends AbstractStorageBackend {
                     topBalances.add(new AccountBalance(
                             UUID.fromString(resultSet.getString("uuid")),
                             resultSet.getString("player_name"),
-                            resultSet.getDouble("balance")
+                            readBalance(resultSet)
                     ));
                 }
             }
@@ -147,7 +155,7 @@ public class SqliteEconomyStorage extends AbstractStorageBackend {
                     accounts.add(new AccountBalance(
                             UUID.fromString(resultSet.getString("uuid")),
                             resultSet.getString("player_name"),
-                            resultSet.getDouble("balance")
+                            readBalance(resultSet)
                     ));
                 }
             }
@@ -179,9 +187,12 @@ public class SqliteEconomyStorage extends AbstractStorageBackend {
                 ")";
 
         try {
+            // Legacy Paper only registers the MySQL driver through JDBC service discovery.
+            Class.forName("org.sqlite.JDBC");
             try (Statement statement = getSqliteConnection().createStatement()) {
                 statement.executeUpdate(sql);
                 ensurePlayerNameColumn(statement);
+                ensureExactBalanceColumn(statement);
             }
             initializeSqliteStatements();
         } catch (Exception exception) {
@@ -194,22 +205,22 @@ public class SqliteEconomyStorage extends AbstractStorageBackend {
         try {
             Connection connection = getSqliteConnection();
             sqliteExistsStatement = connection.prepareStatement("SELECT 1 FROM economy WHERE uuid = ? LIMIT 1");
-            sqliteSelectBalanceStatement = connection.prepareStatement("SELECT balance FROM economy WHERE uuid = ? LIMIT 1");
+            sqliteSelectBalanceStatement = connection.prepareStatement("SELECT balance, balance_exact FROM economy WHERE uuid = ? LIMIT 1");
             sqliteWriteBalanceStatement = connection.prepareStatement(
-                    "INSERT INTO economy (uuid, balance) VALUES (?, ?) " +
-                            "ON CONFLICT(uuid) DO UPDATE SET balance = excluded.balance"
+                    "INSERT OR REPLACE INTO economy (uuid, balance, balance_exact, player_name) " +
+                            "VALUES (?1, ?2, ?3, (SELECT player_name FROM economy WHERE uuid = ?1))"
             );
             sqliteUpdatePlayerNameStatement = connection.prepareStatement(
                     "UPDATE economy SET player_name = ? WHERE uuid = ?"
             );
             sqliteRegisteredAccountsStatement = connection.prepareStatement(
-                    "SELECT uuid, player_name, balance FROM economy"
+                    "SELECT uuid, player_name, balance, balance_exact FROM economy"
             );
             sqliteRegisteredAccountCountStatement = connection.prepareStatement(
                     "SELECT COUNT(*) FROM economy"
             );
             sqliteTopBalancesStatement = connection.prepareStatement(
-                    "SELECT uuid, player_name, balance FROM economy ORDER BY balance DESC, uuid ASC LIMIT ?"
+                    "SELECT uuid, player_name, balance, balance_exact FROM economy ORDER BY balance DESC, balance_exact DESC, uuid ASC LIMIT ?"
             );
         } catch (SQLException exception) {
             throw new RuntimeException("Could not initialize SQLITE prepared statements", exception);
@@ -222,7 +233,7 @@ public class SqliteEconomyStorage extends AbstractStorageBackend {
         }
 
         closeSqliteResources();
-        sqliteConnection = DriverManager.getConnection("jdbc:sqlite:" + getSqliteFile().getAbsolutePath());
+        sqliteConnection = openSqliteConnection();
         sqliteConnection.setAutoCommit(true);
 
         try (Statement statement = sqliteConnection.createStatement()) {
@@ -237,49 +248,49 @@ public class SqliteEconomyStorage extends AbstractStorageBackend {
     }
 
     private PreparedStatement getSqliteExistsStatement() throws SQLException {
-        if (sqliteExistsStatement == null || sqliteExistsStatement.isClosed()) {
+        if (sqliteExistsStatement == null || sqliteConnection.isClosed()) {
             initializeSqliteStatements();
         }
         return sqliteExistsStatement;
     }
 
     private PreparedStatement getSqliteSelectBalanceStatement() throws SQLException {
-        if (sqliteSelectBalanceStatement == null || sqliteSelectBalanceStatement.isClosed()) {
+        if (sqliteSelectBalanceStatement == null || sqliteConnection.isClosed()) {
             initializeSqliteStatements();
         }
         return sqliteSelectBalanceStatement;
     }
 
     private PreparedStatement getSqliteWriteBalanceStatement() throws SQLException {
-        if (sqliteWriteBalanceStatement == null || sqliteWriteBalanceStatement.isClosed()) {
+        if (sqliteWriteBalanceStatement == null || sqliteConnection.isClosed()) {
             initializeSqliteStatements();
         }
         return sqliteWriteBalanceStatement;
     }
 
     private PreparedStatement getSqliteUpdatePlayerNameStatement() throws SQLException {
-        if (sqliteUpdatePlayerNameStatement == null || sqliteUpdatePlayerNameStatement.isClosed()) {
+        if (sqliteUpdatePlayerNameStatement == null || sqliteConnection.isClosed()) {
             initializeSqliteStatements();
         }
         return sqliteUpdatePlayerNameStatement;
     }
 
     private PreparedStatement getSqliteRegisteredAccountsStatement() throws SQLException {
-        if (sqliteRegisteredAccountsStatement == null || sqliteRegisteredAccountsStatement.isClosed()) {
+        if (sqliteRegisteredAccountsStatement == null || sqliteConnection.isClosed()) {
             initializeSqliteStatements();
         }
         return sqliteRegisteredAccountsStatement;
     }
 
     private PreparedStatement getSqliteRegisteredAccountCountStatement() throws SQLException {
-        if (sqliteRegisteredAccountCountStatement == null || sqliteRegisteredAccountCountStatement.isClosed()) {
+        if (sqliteRegisteredAccountCountStatement == null || sqliteConnection.isClosed()) {
             initializeSqliteStatements();
         }
         return sqliteRegisteredAccountCountStatement;
     }
 
     private PreparedStatement getSqliteTopBalancesStatement() throws SQLException {
-        if (sqliteTopBalancesStatement == null || sqliteTopBalancesStatement.isClosed()) {
+        if (sqliteTopBalancesStatement == null || sqliteConnection.isClosed()) {
             initializeSqliteStatements();
         }
         return sqliteTopBalancesStatement;
@@ -287,6 +298,21 @@ public class SqliteEconomyStorage extends AbstractStorageBackend {
 
     private void resetSqliteConnection() {
         closeSqliteResources();
+    }
+
+    // SQLite applies REAL affinity even to numeric strings. Keep the exact decimal separately.
+    private void ensureExactBalanceColumn(Statement statement) throws SQLException {
+        try (ResultSet columns = statement.executeQuery("PRAGMA table_info(economy)")) {
+            while (columns.next()) {
+                if ("balance_exact".equalsIgnoreCase(columns.getString("name"))) return;
+            }
+        }
+        statement.executeUpdate("ALTER TABLE economy ADD COLUMN balance_exact TEXT");
+    }
+
+    private BigDecimal readBalance(ResultSet row) throws SQLException {
+        String exact = row.getString("balance_exact");
+        return exact == null ? BigDecimal.valueOf(row.getDouble("balance")) : new BigDecimal(exact);
     }
 
     private void ensurePlayerNameColumn(Statement statement) throws SQLException {
@@ -302,49 +328,49 @@ public class SqliteEconomyStorage extends AbstractStorageBackend {
 
     private void closeSqliteResources() {
         try {
-            if (sqliteExistsStatement != null && !sqliteExistsStatement.isClosed()) {
+            if (sqliteExistsStatement != null) {
                 sqliteExistsStatement.close();
             }
         } catch (SQLException ignored) {
         }
 
         try {
-            if (sqliteSelectBalanceStatement != null && !sqliteSelectBalanceStatement.isClosed()) {
+            if (sqliteSelectBalanceStatement != null) {
                 sqliteSelectBalanceStatement.close();
             }
         } catch (SQLException ignored) {
         }
 
         try {
-            if (sqliteWriteBalanceStatement != null && !sqliteWriteBalanceStatement.isClosed()) {
+            if (sqliteWriteBalanceStatement != null) {
                 sqliteWriteBalanceStatement.close();
             }
         } catch (SQLException ignored) {
         }
 
         try {
-            if (sqliteUpdatePlayerNameStatement != null && !sqliteUpdatePlayerNameStatement.isClosed()) {
+            if (sqliteUpdatePlayerNameStatement != null) {
                 sqliteUpdatePlayerNameStatement.close();
             }
         } catch (SQLException ignored) {
         }
 
         try {
-            if (sqliteRegisteredAccountsStatement != null && !sqliteRegisteredAccountsStatement.isClosed()) {
+            if (sqliteRegisteredAccountsStatement != null) {
                 sqliteRegisteredAccountsStatement.close();
             }
         } catch (SQLException ignored) {
         }
 
         try {
-            if (sqliteRegisteredAccountCountStatement != null && !sqliteRegisteredAccountCountStatement.isClosed()) {
+            if (sqliteRegisteredAccountCountStatement != null) {
                 sqliteRegisteredAccountCountStatement.close();
             }
         } catch (SQLException ignored) {
         }
 
         try {
-            if (sqliteTopBalancesStatement != null && !sqliteTopBalancesStatement.isClosed()) {
+            if (sqliteTopBalancesStatement != null) {
                 sqliteTopBalancesStatement.close();
             }
         } catch (SQLException ignored) {
@@ -365,6 +391,29 @@ public class SqliteEconomyStorage extends AbstractStorageBackend {
         sqliteRegisteredAccountCountStatement = null;
         sqliteTopBalancesStatement = null;
         sqliteConnection = null;
+    }
+
+    private Connection openSqliteConnection() throws SQLException {
+        String url = "jdbc:sqlite:" + getSqliteFile().getAbsolutePath();
+        String key = "org.sqlite.tmpdir";
+        if (File.separatorChar != '\\' || System.getProperty(key) != null) {
+            return DriverManager.getConnection(url);
+        }
+
+        // Windows service accounts may write to the system temp folder but cannot list it.
+        File temp = new File(plugin.getDataFolder(), "sqlite-tmp");
+        try {
+            Files.createDirectories(temp.toPath());
+        } catch (IOException e) {
+            throw new SQLException("Cannot create SQLite temporary directory " + temp, e);
+        }
+
+        System.setProperty(key, temp.getAbsolutePath());
+        try {
+            return DriverManager.getConnection(url);
+        } finally {
+            System.getProperties().remove(key, temp.getAbsolutePath());
+        }
     }
 
     private File getSqliteFile() {

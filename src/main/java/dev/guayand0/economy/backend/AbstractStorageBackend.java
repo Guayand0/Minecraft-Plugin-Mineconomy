@@ -1,5 +1,7 @@
 package dev.guayand0.economy.backend;
 
+import java.math.BigDecimal;
+import dev.guayand0.economy.Money;
 import org.bukkit.plugin.Plugin;
 
 import java.io.File;
@@ -62,20 +64,20 @@ public abstract class AbstractStorageBackend implements StorageBackend {
     }
 
     @Override
-    public final double getBalance(UUID uuid) {
+    public final BigDecimal getBalance(UUID uuid) {
         long startedAt = System.nanoTime();
         try {
-            return doGetBalance(uuid);
+            return Money.fromStorage(doGetBalance(uuid));
         } finally {
             recordReadStorageOperation(startedAt);
         }
     }
 
     @Override
-    public final void setBalance(UUID uuid, double amount) {
+    public final void setBalance(UUID uuid, BigDecimal amount) {
         long startedAt = System.nanoTime();
         try {
-            doSetBalance(uuid, Math.max(0.0D, amount));
+            doSetBalance(uuid, Money.requireValid(amount));
         } finally {
             recordWriteStorageOperation(startedAt);
         }
@@ -190,9 +192,9 @@ public abstract class AbstractStorageBackend implements StorageBackend {
 
     protected abstract boolean doCreateAccount(UUID uuid);
 
-    protected abstract double doGetBalance(UUID uuid);
+    protected abstract BigDecimal doGetBalance(UUID uuid);
 
-    protected abstract void doSetBalance(UUID uuid, double amount);
+    protected abstract void doSetBalance(UUID uuid, BigDecimal amount);
 
     protected abstract void doUpdatePlayerName(UUID uuid, String playerName);
 

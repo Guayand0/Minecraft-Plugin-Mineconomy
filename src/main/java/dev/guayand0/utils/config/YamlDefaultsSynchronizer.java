@@ -62,7 +62,8 @@ public class YamlDefaultsSynchronizer {
 
         try {
             String lineSeparator = detectLineSeparator(targetFile);
-            Files.writeString(targetFile.toPath(), String.join(lineSeparator, lines) + lineSeparator, StandardCharsets.UTF_8);
+            String content = String.join(lineSeparator, lines) + lineSeparator;
+            Files.write(targetFile.toPath(), content.getBytes(StandardCharsets.UTF_8));
         } catch (IOException exception) {
             plugin.getLogger().warning("Could not write missing keys to " + resourceName + ": " + exception.getMessage());
         }
@@ -158,7 +159,7 @@ public class YamlDefaultsSynchronizer {
         }
 
         for (String line : serialized.split("\\r?\\n")) {
-            blockLines.add(" ".repeat(Math.max(0, baseIndent)) + line);
+            blockLines.add(repeatSpaces(Math.max(0, baseIndent)) + line);
         }
 
         return blockLines;
@@ -194,7 +195,7 @@ public class YamlDefaultsSynchronizer {
     }
 
     private int findSectionStart(List<String> lines, int fromIndex, int toIndex, String key, int indent) {
-        String expectedPrefix = " ".repeat(Math.max(0, indent)) + key + ":";
+        String expectedPrefix = repeatSpaces(Math.max(0, indent)) + key + ":";
         for (int index = fromIndex; index < Math.min(lines.size(), toIndex); index++) {
             String line = lines.get(index);
             String trimmed = line.trim();
@@ -241,7 +242,7 @@ public class YamlDefaultsSynchronizer {
     }
 
     private String detectLineSeparator(File file) throws IOException {
-        String content = Files.readString(file.toPath(), StandardCharsets.UTF_8);
+        String content = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
         if (content.contains("\r\n")) {
             return "\r\n";
         }
@@ -249,6 +250,13 @@ public class YamlDefaultsSynchronizer {
             return "\n";
         }
         return System.lineSeparator();
+    }
+
+    private String repeatSpaces(int count) {
+        if (count <= 0) return "";
+        char[] chars = new char[count];
+        Arrays.fill(chars, ' ');
+        return new String(chars);
     }
 
     private static final class SectionLocation {

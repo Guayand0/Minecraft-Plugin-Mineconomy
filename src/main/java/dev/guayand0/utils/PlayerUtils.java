@@ -16,6 +16,10 @@ import java.util.concurrent.ConcurrentHashMap;
 
 public class PlayerUtils {
 
+    public static boolean isMinecraft1710() {
+        return "1.7.10".equals(Bukkit.getBukkitVersion().split("-", 2)[0]);
+    }
+
     private static final int REQUEST_TIMEOUT_MILLIS = 3000;
     private static final Map<String, UUID> UUID_BY_NAME_CACHE = new ConcurrentHashMap<>();
     private static final Map<UUID, String> NAME_BY_UUID_CACHE = new ConcurrentHashMap<>();
@@ -39,7 +43,7 @@ public class PlayerUtils {
             return null;
         }
 
-        UUID resolvedUuid = fetchUuidFromMojang(normalizedName);
+        UUID resolvedUuid = isMinecraft1710() ? null : fetchUuidFromMojang(normalizedName);
         if (resolvedUuid != null) {
             cachePlayerData(resolvedUuid, normalizedName);
             return resolvedUuid;
@@ -69,7 +73,7 @@ public class PlayerUtils {
             return null;
         }
 
-        String resolvedName = fetchNameFromMojang(uuid);
+        String resolvedName = isMinecraft1710() ? null : fetchNameFromMojang(uuid);
         if (resolvedName != null && !resolvedName.isEmpty()) {
             cachePlayerData(uuid, resolvedName);
             return resolvedName;
@@ -141,7 +145,7 @@ public class PlayerUtils {
         }
 
         try (InputStreamReader reader = new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8)) {
-            return JsonParser.parseReader(reader).getAsJsonObject();
+            return new JsonParser().parse(reader).getAsJsonObject();
         } finally {
             connection.disconnect();
         }
@@ -181,7 +185,7 @@ public class PlayerUtils {
             }
 
             try (InputStreamReader reader = new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8)) {
-                com.google.gson.JsonArray jsonArray = JsonParser.parseReader(reader).getAsJsonArray();
+                com.google.gson.JsonArray jsonArray = new JsonParser().parse(reader).getAsJsonArray();
                 if (jsonArray.size() == 0) {
                     return null;
                 }

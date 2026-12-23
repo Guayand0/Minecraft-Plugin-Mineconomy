@@ -1,5 +1,6 @@
 package dev.guayand0.placeholderapi;
 
+import java.math.BigDecimal;
 import dev.guayand0.Mineconomy;
 import dev.guayand0.economy.EconomyManager;
 import dev.guayand0.economy.backend.sql.MysqlEconomyLookupService;
@@ -8,21 +9,14 @@ import me.clip.placeholderapi.expansion.PlaceholderExpansion;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.entity.Player;
 
-import java.math.RoundingMode;
-import java.text.DecimalFormat;
 import java.util.List;
 
 public class PAPIVariables extends PlaceholderExpansion {
 
-    private static final String[] SHORT_SUFFIXES = {"", "K", "M", "B", "T", "Q"};
-
     private final Mineconomy plugin;
-    private final DecimalFormat amountFormat = new DecimalFormat("0.##");
-    private final DecimalFormat shortAmountFormat = new DecimalFormat("0.#");
 
     public PAPIVariables(Mineconomy plugin) {
         this.plugin = plugin;
-        shortAmountFormat.setRoundingMode(RoundingMode.DOWN);
     }
 
     @Override
@@ -83,7 +77,7 @@ public class PAPIVariables extends PlaceholderExpansion {
 
             if ("mysql_current_economy".equalsIgnoreCase(identifier)) {
                 return plugin.getEconomyManager().getStorageType() == StorageType.MYSQL
-                        ? plugin.getConfiguredMysqlTable()
+                        ? plugin.getConfigurationManager().getConfiguredMysqlTable()
                         : plugin.getEconomyManager().getStorageType().name();
             }
 
@@ -96,11 +90,11 @@ public class PAPIVariables extends PlaceholderExpansion {
             }
 
             if ("player_balance".equalsIgnoreCase(identifier)) {
-                return player != null ? amountFormat.format(plugin.getEconomyManager().getBalance(player)) : "0";
+                return player != null ? plugin.formatAmount(plugin.getEconomyManager().getBalance(player)) : "0";
             }
 
             if ("player_balance_short".equalsIgnoreCase(identifier)) {
-                return player != null ? formatShortAmount(plugin.getEconomyManager().getBalance(player)) : "0";
+                return player != null ? plugin.formatShortAmount(plugin.getEconomyManager().getBalance(player)) : "0";
             }
 
             if ("player_top".equalsIgnoreCase(identifier)) {
@@ -146,9 +140,9 @@ public class PAPIVariables extends PlaceholderExpansion {
             return null;
         }
 
-        String configuredTable = plugin.getConfiguredMysqlTable();
+        String configuredTable = plugin.getConfigurationManager().getConfiguredMysqlTable();
         if (identifier.equalsIgnoreCase(configuredTable + "_player_balance")) {
-            return player != null ? amountFormat.format(plugin.getEconomyManager().getBalance(player)) : "0";
+            return player != null ? plugin.formatAmount(plugin.getEconomyManager().getBalance(player)) : "0";
         }
 
         if (identifier.equalsIgnoreCase(configuredTable + "_player_top")) {
@@ -198,6 +192,7 @@ public class PAPIVariables extends PlaceholderExpansion {
         if ("player_balance".equalsIgnoreCase(subIdentifier)
                     || "player_balance_short".equalsIgnoreCase(subIdentifier)
                     || "player_top".equalsIgnoreCase(subIdentifier)
+                    || "registered_players_count".equalsIgnoreCase(subIdentifier)
                     || subIdentifier.startsWith("top_player_name_")
                     || subIdentifier.startsWith("top_player_balance_")
                     || subIdentifier.startsWith("top_player_balance_short_")) {
@@ -215,14 +210,18 @@ public class PAPIVariables extends PlaceholderExpansion {
             if (player == null) {
                 return "0";
             }
-            return amountFormat.format(lookupService.getBalance(economyName, player.getUniqueId()));
+            return plugin.formatAmount(lookupService.getBalance(economyName, player.getUniqueId()));
         }
 
         if ("player_balance_short".equalsIgnoreCase(subIdentifier)) {
             if (player == null) {
                 return "0";
             }
-            return formatShortAmount(lookupService.getBalance(economyName, player.getUniqueId()));
+            return plugin.formatShortAmount(lookupService.getBalance(economyName, player.getUniqueId()));
+        }
+
+        if ("registered_players_count".equalsIgnoreCase(subIdentifier)) {
+            return String.valueOf(lookupService.getRegisteredAccountCount(economyName));
         }
 
         if (subIdentifier.startsWith("top_player_balance_short_")) {
@@ -232,7 +231,7 @@ public class PAPIVariables extends PlaceholderExpansion {
             }
 
             List<MysqlEconomyLookupService.TopBalanceEntry> topEntries = lookupService.getTopBalances(economyName, rank);
-            return topEntries.size() >= rank ? formatShortAmount(topEntries.get(rank - 1).getBalance()) : "0";
+            return topEntries.size() >= rank ? plugin.formatShortAmount(topEntries.get(rank - 1).getBalance()) : "0";
         }
 
         if (subIdentifier.startsWith("top_player_balance_")) {
@@ -242,7 +241,7 @@ public class PAPIVariables extends PlaceholderExpansion {
             }
 
             List<MysqlEconomyLookupService.TopBalanceEntry> topEntries = lookupService.getTopBalances(economyName, rank);
-            return topEntries.size() >= rank ? amountFormat.format(topEntries.get(rank - 1).getBalance()) : "0";
+            return topEntries.size() >= rank ? plugin.formatAmount(topEntries.get(rank - 1).getBalance()) : "0";
         }
 
         if (subIdentifier.startsWith("top_player_name_")) {
@@ -266,11 +265,10 @@ public class PAPIVariables extends PlaceholderExpansion {
             }
 
             List<MysqlEconomyLookupService.TopBalanceEntry> topEntries = lookupService.getTopBalances(economyName, Integer.MAX_VALUE);
-            double playerBalance = lookupService.getBalance(economyName, player.getUniqueId());
-            String formattedBalance = amountFormat.format(playerBalance);
+            BigDecimal playerBalance = lookupService.getBalance(economyName, player.getUniqueId());
 
             for (int i = 0; i < topEntries.size(); i++) {
-                if (formattedBalance.equals(amountFormat.format(topEntries.get(i).getBalance()))) {
+                if (playerBalance.compareTo(topEntries.get(i).getBalance()) == 0) {
                     return String.valueOf(i + 1);
                 }
             }
@@ -287,28 +285,12 @@ public class PAPIVariables extends PlaceholderExpansion {
 
     private String getTopPlayerBalance(int rank) {
         List<EconomyManager.TopEntry> topEntries = plugin.getEconomyManager().getTopEntries(rank);
-        return topEntries.size() >= rank ? amountFormat.format(topEntries.get(rank - 1).getBalance()) : "0";
+        return topEntries.size() >= rank ? plugin.formatAmount(topEntries.get(rank - 1).getBalance()) : "0";
     }
 
     private String getTopPlayerBalanceShort(int rank) {
         List<EconomyManager.TopEntry> topEntries = plugin.getEconomyManager().getTopEntries(rank);
-        return topEntries.size() >= rank ? formatShortAmount(topEntries.get(rank - 1).getBalance()) : "0";
-    }
-
-    private String formatShortAmount(double amount) {
-        double normalizedAmount = Math.max(0.0D, amount);
-        if (normalizedAmount < 1000.0D) {
-            return shortAmountFormat.format(normalizedAmount);
-        }
-
-        int suffixIndex = 0;
-        double shortenedAmount = normalizedAmount;
-        while (shortenedAmount >= 1000.0D && suffixIndex < SHORT_SUFFIXES.length - 1) {
-            shortenedAmount /= 1000.0D;
-            suffixIndex++;
-        }
-
-        return shortAmountFormat.format(shortenedAmount) + SHORT_SUFFIXES[suffixIndex];
+        return topEntries.size() >= rank ? plugin.formatShortAmount(topEntries.get(rank - 1).getBalance()) : "0";
     }
 
     private int parsePositiveInt(String identifier, String prefix) {

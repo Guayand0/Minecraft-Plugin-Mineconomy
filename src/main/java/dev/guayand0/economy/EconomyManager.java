@@ -10,6 +10,7 @@ import org.bukkit.OfflinePlayer;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -24,7 +25,7 @@ public class EconomyManager {
     private final Plugin plugin;
     private final EconomyStorage storage;
     private final PlayerUtils playerUtils = new PlayerUtils();
-    private final Map<UUID, Double> cachedBalances = new ConcurrentHashMap<>();
+    private final Map<UUID, BigDecimal> cachedBalances = new ConcurrentHashMap<>();
     private final Map<String, UUID> knownPlayersByName = new ConcurrentHashMap<>();
     private final Map<String, String> knownPlayerDisplayNames = new ConcurrentHashMap<>();
     private final Map<String, String> registeredPlayerDisplayNames = new ConcurrentHashMap<>();
@@ -32,7 +33,6 @@ public class EconomyManager {
     public EconomyManager(Plugin plugin) {
         this.plugin = plugin;
         this.storage = new EconomyStorage(plugin);
-        cacheKnownPlayers();
         cacheRegisteredPlayers();
     }
 
@@ -114,19 +114,19 @@ public class EconomyManager {
         return created;
     }
 
-    public double getBalance(OfflinePlayer player) {
+    public BigDecimal getBalance(OfflinePlayer player) {
         cachePlayer(player);
         return getBalance(player.getUniqueId());
     }
 
-    public double getBalance(UUID uuid) {
+    public BigDecimal getBalance(UUID uuid) {
         if (usesLocalBalanceCache()) {
-            Double cachedBalance = cachedBalances.get(uuid);
+            BigDecimal cachedBalance = cachedBalances.get(uuid);
             if (cachedBalance != null) {
                 return cachedBalance;
             }
 
-            double balance = storage.getBalance(uuid);
+            BigDecimal balance = storage.getBalance(uuid);
             cachedBalances.put(uuid, balance);
             return balance;
         }
@@ -134,34 +134,33 @@ public class EconomyManager {
         return storage.getBalance(uuid);
     }
 
-    public void setBalance(OfflinePlayer player, double amount) {
+    public void setBalance(OfflinePlayer player, BigDecimal amount) {
         cachePlayer(player);
-        double normalizedAmount = Math.max(0.0D, amount);
-        boolean created = storage.createAccount(player.getUniqueId());
+        BigDecimal normalizedAmount = Money.requireValid(amount);
+        storage.setBalance(player.getUniqueId(), normalizedAmount);
         markRegisteredPlayer(player);
         if (usesLocalBalanceCache()) {
             cachedBalances.put(player.getUniqueId(), normalizedAmount);
-        } else if (!usesLocalBalanceCache()) {
+        } else {
             cachedBalances.remove(player.getUniqueId());
         }
-        storage.setBalance(player.getUniqueId(), normalizedAmount);
         if (player.getName() != null && !player.getName().isEmpty()) {
             storage.updatePlayerName(player.getUniqueId(), player.getName());
         }
-        refreshRegisteredAccountPlaceholdersIfNeeded(created);
     }
 
-    public void addBalance(OfflinePlayer player, double amount) {
-        setBalance(player, getBalance(player) + amount);
+    public boolean canAddBalance(OfflinePlayer player, BigDecimal amount) {
+        return Money.isValid(amount) && Money.isValid(getBalance(player).add(amount));
     }
 
-    public boolean removeBalance(OfflinePlayer player, double amount) {
-        double currentBalance = getBalance(player);
-        if (amount > currentBalance) {
-            return false;
-        }
+    public void addBalance(OfflinePlayer player, BigDecimal amount) {
+        setBalance(player, getBalance(player).add(Money.requireValid(amount)));
+    }
 
-        setBalance(player, currentBalance - amount);
+    public boolean removeBalance(OfflinePlayer player, BigDecimal amount) {
+        BigDecimal balance = getBalance(player);
+        if (!Money.isValid(amount) || amount.compareTo(balance) > 0) return false;
+        setBalance(player, balance.subtract(amount));
         return true;
     }
 
@@ -218,12 +217,16 @@ public class EconomyManager {
         return storage.getActiveMysqlConnectionCount();
     }
 
-    public double getMysqlBalanceFromTable(String tableName, UUID uuid) {
+    public BigDecimal getMysqlBalanceFromTable(String tableName, UUID uuid) {
         return storage.getMysqlBalanceFromTable(tableName, uuid);
     }
 
     public List<MysqlEconomyStorage.MysqlTopEntry> getMysqlTopBalancesFromTable(String tableName, int limit) {
         return storage.getMysqlTopBalancesFromTable(tableName, limit);
+    }
+
+    public int getMysqlRegisteredAccountCountFromTable(String tableName) {
+        return storage.getMysqlRegisteredAccountCountFromTable(tableName);
     }
 
     public List<TopEntry> getTopEntries(int requestedAmount) {
@@ -241,7 +244,7 @@ public class EconomyManager {
 
         List<TopEntry> topEntries = new ArrayList<>(topBalances.size());
         for (StorageBackend.AccountBalance accountBalance : topBalances) {
-            if (!includeZeroBalances && accountBalance.getBalance() <= 0.0D) {
+            if (!includeZeroBalances && accountBalance.getBalance().signum() <= 0) {
                 continue;
             }
 
@@ -260,7 +263,7 @@ public class EconomyManager {
         }
 
         topEntries.sort(
-                Comparator.comparingDouble(TopEntry::getBalance).reversed()
+                Comparator.comparing(TopEntry::getBalance).reversed()
                         .thenComparing(TopEntry::getPlayerName, String.CASE_INSENSITIVE_ORDER)
         );
         return topEntries;
@@ -289,7 +292,7 @@ public class EconomyManager {
         cachedBalances.clear();
     }
 
-    private void cacheKnownPlayers() {
+    public void cacheKnownPlayers() {
         for (OfflinePlayer offlinePlayer : Bukkit.getOfflinePlayers()) {
             cachePlayer(offlinePlayer);
         }
@@ -338,14 +341,14 @@ public class EconomyManager {
             return;
         }
 
-        ((Mineconomy) plugin).registrarPluginPlaceholders();
+        ((Mineconomy) plugin).getPluginVariables().refresh((Mineconomy) plugin);
     }
 
     private boolean usesLocalBalanceCache() {
         return storage.getType() != StorageType.MYSQL;
     }
 
-    private String getDisplayName(UUID uuid) {
+    public String getDisplayName(UUID uuid) {
         for (Map.Entry<String, UUID> entry : knownPlayersByName.entrySet()) {
             if (!entry.getValue().equals(uuid)) {
                 continue;
@@ -357,6 +360,9 @@ public class EconomyManager {
             }
         }
 
+        if (Bukkit.getWorlds().isEmpty()) {
+            return null;
+        }
         OfflinePlayer offlinePlayer = Bukkit.getOfflinePlayer(uuid);
         if (offlinePlayer.getName() != null && !offlinePlayer.getName().isEmpty()) {
             cachePlayer(offlinePlayer);
@@ -380,9 +386,9 @@ public class EconomyManager {
     public static class TopEntry {
         private final UUID uuid;
         private final String playerName;
-        private final double balance;
+        private final BigDecimal balance;
 
-        public TopEntry(UUID uuid, String playerName, double balance) {
+        public TopEntry(UUID uuid, String playerName, BigDecimal balance) {
             this.uuid = uuid;
             this.playerName = playerName;
             this.balance = balance;
@@ -396,7 +402,7 @@ public class EconomyManager {
             return playerName;
         }
 
-        public double getBalance() {
+        public BigDecimal getBalance() {
             return balance;
         }
     }
