@@ -23,28 +23,34 @@
 messages:
 
   admin-help:
-    - '&b<---- &aADMIN COMMANDS &b---------------------------------->'
+    - '&b<---- &aADMIN COMMANDS &b-------------------------------->'
     - '&6/mineconomy help &7- Show all plugin commands'
     - '&6/mineconomy reload &7- Reload the plugin'
     - '&6/mineconomy info &7- Show plugin information'
-    - '&7Aliases: &6mineconomy&7, &6mineco'
+    - '&6/mineconomy export &7- Export economy to CSV'
+    - '&6/mineconomy import <filename> &7- Import economy from CSV'
+    - '&6/mineconomy import confirm &7- Confirm import within 10 seconds'
+    - '&7&lAliases: &6mineconomy&7, &6mineco'
     - '&e/meco set <player> <amount> &7- Set player economy balance'
     - '&e/meco add <player> <amount> &7- Add money to a player'
     - '&e/meco take <player> <amount> &7- Take money from a player'
-    - '&7Aliases: &emeco&7, &eeco'
-    - '&a/money &7- Show your economy balance'
+    - '&7&lAliases: &emeco&7, &eeco'
+    - '&a/money&7 &7- Show your economy balance'
     - '&a/money <player> &7- Show player economy balance'
-    - '&a/money top [amount] &7- Show the top balance of selected amount'
+    - '&a/money top [amount] &7- Show the top balance'
+    - '&7&lAliases: &amoney&7, &abalance&7, &ebal'
     - '&a/pay <player> <amount> &7- Send money to another player'
-    - '&7Aliases: &amoney&7, &abalance'
-    - '&b<----------------------------------------------------->'
+    - '&a/pay <player> confirm &7- Confirm payment within 10 seconds'
+    - '&b<--------------------------------------------------->'
 
   help:
-    - '&b<---- &aCOMMANDS &b--------------------------------------->'
-    - '&e/money&7, &e/balance &7- Show your economy balance'
-    - '&e/money top [amount] &7- Show the top balance of selected amount'
-    - '&e/pay <player> <amount> &7- Send money to another player'
-    - '&b<----------------------------------------------------->'
+    - '&b<---- &aCOMMANDS &b-------------------------------------->'
+    - '&e/money &7- Show your economy balance'
+    - '&e/money top [amount] &7- Show the top balance'
+    - '&7&lAliases: &emoney&7, &ebalance&7, &ebal'
+    - '&a/pay <player> <amount> &7- Send money to another player'
+    - '&a/pay <player> confirm &7- Confirm payment within 10 seconds'
+    - '&b<--------------------------------------------------->'
 
   info:
     - '&b&l--> --> %plugin% &e&lInfo &b&l<-- <--'
@@ -72,12 +78,26 @@ messages:
     - ''
 
   reload: '%plugin% &aThe plugin has been reloaded'
-
   no-permission: '%chatplugin% &cYou do not have permission to use this command'
-
   only-players: '%plugin% &cOnly players can use this command'
-
   command-error: '%chatplugin% &cAn error occurred while processing the command'
+
+  export:
+    success:
+    - '%plugin% &aExported &e%amount% &aaccounts from &e%storageType% &ain &e%exportStorageMs% ms'
+    - '%plugin% &7Set the new storage type before import the data and then restart the server'
+    failed: '%plugin% &cCould not export economy accounts. Check the console for details'
+
+  import:
+    confirmation:
+    - '%plugin% &7Confirm import of &a%amount% &7accounts to &e%storageType%'
+    - '%plugin% &7Use &b/mineco import confirm &7within 10 seconds'
+    - '%plugin% &cCurrent accounts in &6%storageType% &cwill be deleted'
+    no-pending: '%plugin% &cYou do not have a pending import to confirm'
+    expired: '%plugin% &cThe pending import expired. Start the import again'
+    success: '%plugin% &aImported &e%amount% &aaccounts into &e%storageType% &ain &e%importStorageMs% ms'
+    failed: '%plugin% &cCould not import economy accounts. Check the console for details'
+    invalid-file: '%plugin% &cCould not read that CSV file from the exports folder'
 
   balance:
     show: '%chatplugin% &e%target%&7 has &a%amount%'
@@ -91,14 +111,20 @@ messages:
     insufficient-balance: '%chatplugin% &cYou do not have enough money'
 
   top:
-    title: '&b<---- &6TOP ECONOMY &b------------------------------------>'
+    title: '&b<---- &6TOP ECONOMY &b----------------------------------->'
     entry: '&6#%playerTop_<top>% &b%playerName_<top>% &7- &a%balance_<top>%'
     player:
       - ''
       - '&fYou: &6#%playerTop% &d%playerName% &7- &a%balance%'
+      - '&b<--------------------------------------------------->'
 
   pay:
     self: '%chatplugin% &cYou cannot pay yourself'
+    confirmation:
+    - '%chatplugin% &7Confirm payment of &a%amount% &7to &e%target%'
+    - '%chatplugin% &7Use &b/pay %target% confirm &7within 10 seconds'
+    no-pending: '%chatplugin% &cYou do not have a pending payment to confirm for &e%target%'
+    expired: '%chatplugin% &cThe pending payment expired. Start the payment again'
     sent: '%chatplugin% &7You sent &a%amount% &7to &e%target%'
     received: '%chatplugin% &7You received &a%amount% &7from &e%target%'
 

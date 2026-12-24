@@ -1,6 +1,8 @@
 package dev.guayand0.utils;
 
 import dev.guayand0.Mineconomy;
+import dev.guayand0.commands.PayCommand;
+import dev.guayand0.commands.subcommands.ImportCommand;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
@@ -19,10 +21,14 @@ public class TabComplete implements TabCompleter {
     private static final long PLAYER_SNAPSHOT_CACHE_MILLIS = 2000L;
 
     private final Mineconomy plugin;
+    private final PayCommand payCommand;
+    private final ImportCommand importCommand;
     private final Map<String, PlayerSnapshot> playerSnapshots = new ConcurrentHashMap<>();
 
-    public TabComplete(Mineconomy plugin) {
+    public TabComplete(Mineconomy plugin, PayCommand payCommand, ImportCommand importCommand) {
         this.plugin = plugin;
+        this.payCommand = payCommand;
+        this.importCommand = importCommand;
     }
 
     @Override
@@ -44,57 +50,33 @@ public class TabComplete implements TabCompleter {
             }
 
             if (args.length == 1) {
-                completions.addAll(Arrays.asList("help", "reload", "info"));
+                completions.addAll(Arrays.asList("help", "reload", "info", "export", "import"));
+            } else if (args.length == 2 && "import".equalsIgnoreCase(args[0])) {
+                completions.addAll(importCommand.getAvailableFiles());
+                if (importCommand.hasPendingImport(sender)) {
+                    completions.add("confirm");
+                }
             }
 
         } else if (command.getName().equalsIgnoreCase("meco")) {
 
             if (!hasAdminPermission) {
-
-                if (args.length == 1) {
-                    completions.addAll(Arrays.asList("balance", "money"));
-                } else if (args.length == 2 && Arrays.asList("balance", "money").contains(args[0].toLowerCase())
-                        && sender.hasPermission("mineconomy.use.top")) {
-                    completions.addAll(Arrays.asList("top"));
-                } else if (args.length == 3 && Arrays.asList("balance", "money").contains(args[0].toLowerCase())
-                        && "top".equalsIgnoreCase(args[1])) {
-                    completions.addAll(Arrays.asList("1", "3", "5"));
-                }
-
-                return filterAndSort(completions, currentArg);
+                return new ArrayList<>();
             }
 
             if (args.length == 1) {
-                completions.addAll(Arrays.asList("set", "add", "take", "balance", "money"));
+                completions.addAll(Arrays.asList("set", "add", "take"));
 
             } else if (args.length == 2) {
 
-                switch (args[0].toLowerCase()) {
-                    case "balance":
-                    case "money":
-                        completions.addAll(getTopAndPlayersSnapshot(sender, "meco:" + args[0].toLowerCase()));
-                        break;
-                    case "set":
-                    case "add":
-                    case "take":
-                        completions.addAll(getPlayerSnapshot(sender, "meco:" + args[0].toLowerCase()));
-                        break;
+                if (Arrays.asList("set", "add", "take").contains(args[0].toLowerCase(Locale.ROOT))) {
+                    completions.addAll(getPlayerSnapshot(sender, "meco:" + args[0].toLowerCase(Locale.ROOT)));
                 }
 
             } else if (args.length == 3) {
 
-                switch (args[0].toLowerCase()) {
-                    case "balance":
-                    case "money":
-                        if ("top".equalsIgnoreCase(args[1])) {
-                            completions.addAll(Arrays.asList("1", "3", "5"));
-                        }
-                        break;
-                    case "set":
-                    case "add":
-                    case "take":
-                        completions.addAll(Arrays.asList("0"));
-                        break;
+                if (Arrays.asList("set", "add", "take").contains(args[0].toLowerCase(Locale.ROOT))) {
+                    completions.add("0");
                 }
 
             }
@@ -123,6 +105,9 @@ public class TabComplete implements TabCompleter {
                 completions.addAll(getPlayerSnapshot(sender, "pay"));
             } else if (args.length == 2) {
                 completions.addAll(Arrays.asList("0"));
+                if (payCommand.hasPendingPaymentFor(sender, args[0])) {
+                    completions.add("confirm");
+                }
             }
         }
 

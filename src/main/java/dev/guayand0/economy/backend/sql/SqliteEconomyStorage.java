@@ -13,6 +13,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Types;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
@@ -68,6 +69,65 @@ public class SqliteEconomyStorage extends AbstractStorageBackend {
     }
 
     @Override
+    protected void doClearAccounts() {
+        try (Statement statement = getSqliteConnection().createStatement()) {
+            statement.executeUpdate("DELETE FROM economy");
+        } catch (SQLException exception) {
+            resetSqliteConnection();
+            throw new RuntimeException("Could not clear economy accounts from SQLITE storage", exception);
+        }
+    }
+
+    @Override
+    protected void doReplaceAccounts(List<AccountBalance> accounts) {
+        Connection connection = null;
+        boolean originalAutoCommit = true;
+        try {
+            connection = getSqliteConnection();
+            originalAutoCommit = connection.getAutoCommit();
+            connection.setAutoCommit(false);
+            try (Statement deleteStatement = connection.createStatement()) {
+                deleteStatement.executeUpdate("DELETE FROM economy");
+            }
+            try (PreparedStatement insertStatement = connection.prepareStatement(
+                    "INSERT INTO economy (uuid, player_name, balance, balance_exact) VALUES (?, ?, ?, ?)")) {
+                for (AccountBalance account : accounts) {
+                    insertStatement.setString(1, account.getUuid().toString());
+                    if (account.getPlayerName() == null || account.getPlayerName().trim().isEmpty()) {
+                        insertStatement.setNull(2, Types.VARCHAR);
+                    } else {
+                        insertStatement.setString(2, account.getPlayerName());
+                    }
+                    insertStatement.setDouble(3, account.getBalance().doubleValue());
+                    insertStatement.setString(4, getExactBalanceString(account.getBalance()));
+                    insertStatement.executeUpdate();
+                }
+            }
+            connection.commit();
+        } catch (Exception exception) {
+            if (connection != null) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackException) {
+                    exception.addSuppressed(rollbackException);
+                }
+            }
+            resetSqliteConnection();
+            throw new RuntimeException("Could not replace economy accounts in SQLITE storage", exception);
+        } finally {
+            if (connection != null) {
+                try {
+                    if (!connection.isClosed()) {
+                        connection.setAutoCommit(originalAutoCommit);
+                    }
+                } catch (SQLException exception) {
+                    resetSqliteConnection();
+                }
+            }
+        }
+    }
+
+    @Override
     protected BigDecimal doGetBalance(UUID uuid) {
         try {
             PreparedStatement statement = getSqliteSelectBalanceStatement();
@@ -93,10 +153,7 @@ public class SqliteEconomyStorage extends AbstractStorageBackend {
             statement.setString(1, uuid.toString());
             statement.setDouble(2, amount.doubleValue());
             // Pad the integer part so equal REAL approximations sort by exact value.
-            String decimal = amount.toPlainString();
-            int point = decimal.indexOf('.');
-            int digits = point < 0 ? decimal.length() : point;
-            statement.setString(3, "0000000000000000000".substring(digits) + decimal);
+            statement.setString(3, getExactBalanceString(amount));
             statement.executeUpdate();
         } catch (SQLException exception) {
             resetSqliteConnection();
@@ -319,6 +376,13 @@ public class SqliteEconomyStorage extends AbstractStorageBackend {
     private BigDecimal readBalance(ResultSet row) throws SQLException {
         String exact = row.getString("balance_exact");
         return exact == null ? BigDecimal.valueOf(row.getDouble("balance")) : new BigDecimal(exact);
+    }
+
+    private String getExactBalanceString(BigDecimal amount) {
+        String decimal = amount.toPlainString();
+        int point = decimal.indexOf('.');
+        int digits = point < 0 ? decimal.length() : point;
+        return "0000000000000000000".substring(digits) + decimal;
     }
 
     private void ensurePlayerNameColumn(Statement statement) throws SQLException {

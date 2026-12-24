@@ -14,6 +14,10 @@ public interface StorageBackend {
 
     boolean createAccount(UUID uuid);
 
+    void clearAccounts();
+
+    void replaceAccounts(List<AccountBalance> accounts);
+
     void updatePlayerName(UUID uuid, String playerName);
 
     BigDecimal getBalance(UUID uuid);

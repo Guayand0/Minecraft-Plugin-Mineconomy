@@ -22,24 +22,17 @@ public class MecoCommand extends AbstractBalanceCommand {
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         try {
             ph = createPlaceholders();
-            boolean isAdmin = sender.hasPermission(plugin.pluginName + ".admin");
-
             if (args.length == 0) {
-                return handleSelfBalance(sender, isAdmin);
+                plugin.getSendMessage().sendMessage(sender, "messages.admin-help", ph);
+                return true;
             }
 
-            String subcommand = args[0].toLowerCase();
-
-            if ("balance".equals(subcommand) || "money".equals(subcommand)) {
-                return handleBalance(sender, args, isAdmin);
-            }
-
-            if (!isAdmin) {
+            if (!sender.hasPermission(plugin.pluginName + ".admin")) {
                 plugin.getSendMessage().sendMessage(sender, "messages.help", ph);
                 return true;
             }
 
-            switch (subcommand) {
+            switch (args[0].toLowerCase()) {
                 case "set":
                     return handleSet(sender, args);
                 case "add":
@@ -57,32 +50,6 @@ public class MecoCommand extends AbstractBalanceCommand {
         }
 
         return true;
-    }
-
-    private boolean handleSelfBalance(CommandSender sender, boolean isAdmin) {
-        return handleSelfBalance(sender, isAdmin, ph);
-    }
-
-    private boolean handleBalance(CommandSender sender, String[] args, boolean isAdmin) {
-        if (args.length == 1) {
-            return handleSelfBalance(sender, isAdmin);
-        }
-
-        if ("top".equalsIgnoreCase(args[1])) {
-            if (!sender.hasPermission("mineconomy.use.top")) {
-                plugin.getSendMessage().sendMessage(sender, "messages.no-permission", ph);
-                return true;
-            }
-            int topSize = args.length >= 3 ? parseTopSize(args[2]) : DEFAULT_TOP_SIZE;
-            return sendTopBalance(sender, topSize, ph);
-        }
-
-        if (!isAdmin) {
-            plugin.getSendMessage().sendMessage(sender, "messages.no-permission", ph);
-            return true;
-        }
-
-        return sendTargetBalance(sender, args[1], ph);
     }
 
     private boolean handleSet(CommandSender sender, String[] args) {
@@ -173,13 +140,19 @@ public class MecoCommand extends AbstractBalanceCommand {
 
     private BigDecimal parseAmount(CommandSender sender, String rawAmount) {
         try {
-            BigDecimal amount = new BigDecimal(rawAmount).stripTrailingZeros();
-            if (!Money.isValid(amount)) {
+            BigDecimal amount = new BigDecimal(rawAmount.replace(',', '.'));
+            if (amount.signum() < 0 || amount.compareTo(Money.MAX) > 0) {
                 plugin.getSendMessage().sendMessage(sender, "messages.invalid-amount", ph);
                 return null;
             }
 
-            return amount;
+            BigDecimal truncatedAmount = amount.setScale(Money.SCALE, java.math.RoundingMode.DOWN).stripTrailingZeros();
+            if (!Money.isValid(truncatedAmount)) {
+                plugin.getSendMessage().sendMessage(sender, "messages.invalid-amount", ph);
+                return null;
+            }
+
+            return truncatedAmount;
         } catch (NumberFormatException exception) {
             plugin.getSendMessage().sendMessage(sender, "messages.invalid-amount", ph);
             return null;

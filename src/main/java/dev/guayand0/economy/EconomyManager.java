@@ -201,6 +201,49 @@ public class EconomyManager {
         return storage.getRegisteredAccountCount();
     }
 
+    public List<StorageBackend.AccountBalance> getRegisteredAccounts() {
+        return storage.getRegisteredAccounts();
+    }
+
+    public synchronized int replaceAccounts(List<StorageBackend.AccountBalance> accounts) {
+        cachedBalances.clear();
+        knownPlayersByName.clear();
+        knownPlayerDisplayNames.clear();
+        registeredPlayerDisplayNames.clear();
+        storedPlayerNames.clear();
+
+        try {
+            storage.replaceAccounts(accounts);
+        } catch (RuntimeException exception) {
+            try {
+                cacheRegisteredPlayers();
+            } catch (RuntimeException cacheException) {
+                exception.addSuppressed(cacheException);
+            }
+            try {
+                refreshRegisteredAccountPlaceholdersIfNeeded(true);
+            } catch (RuntimeException refreshException) {
+                exception.addSuppressed(refreshException);
+            }
+            throw exception;
+        }
+
+        for (StorageBackend.AccountBalance account : accounts) {
+            String playerName = account.getPlayerName();
+            if (playerName == null || playerName.trim().isEmpty()) {
+                continue;
+            }
+            String lowerCaseName = playerName.toLowerCase(Locale.ROOT);
+            knownPlayersByName.put(lowerCaseName, account.getUuid());
+            knownPlayerDisplayNames.put(lowerCaseName, playerName);
+            registeredPlayerDisplayNames.put(lowerCaseName, playerName);
+            storedPlayerNames.put(account.getUuid(), playerName);
+        }
+
+        refreshRegisteredAccountPlaceholdersIfNeeded(true);
+        return accounts.size();
+    }
+
     public StorageType getStorageType() {
         return storage.getType();
     }

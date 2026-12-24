@@ -15,7 +15,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -23,7 +22,6 @@ import java.util.concurrent.TimeUnit;
 public class MysqlEconomyStorage extends AbstractStorageBackend {
 
     private final Object mysqlLock = new Object();
-    private final Set<UUID> knownAccounts = ConcurrentHashMap.newKeySet();
     private final MysqlStorageSettings settings;
     private Connection mysqlConnection;
     private PreparedStatement mysqlSelectBalanceStatement;
@@ -56,19 +54,11 @@ public class MysqlEconomyStorage extends AbstractStorageBackend {
     @Override
     protected boolean doHasAccount(UUID uuid) {
         synchronized (mysqlLock) {
-            if (knownAccounts.contains(uuid)) {
-                return true;
-            }
-
             try {
                 PreparedStatement statement = getMysqlExistsStatement();
                 statement.setString(1, uuid.toString());
                 try (ResultSet resultSet = statement.executeQuery()) {
-                    boolean exists = resultSet.next();
-                    if (exists) {
-                        knownAccounts.add(uuid);
-                    }
-                    return exists;
+                    return resultSet.next();
                 }
             } catch (SQLException exception) {
                 return retryMysqlBooleanOperation(() -> doHasAccount(uuid), exception, "Could not check player economy in MYSQL storage");
@@ -79,19 +69,13 @@ public class MysqlEconomyStorage extends AbstractStorageBackend {
     @Override
     protected boolean doCreateAccount(UUID uuid) {
         synchronized (mysqlLock) {
-            if (knownAccounts.contains(uuid)) {
-                return false;
-            }
-
             try {
                 if (mysqlCreateStatement == null) initializeMysqlStatements();
                 mysqlCreateStatement.setString(1, uuid.toString());
                 mysqlCreateStatement.executeUpdate();
-                knownAccounts.add(uuid);
                 return true;
             } catch (SQLException exception) {
                 if (exception.getErrorCode() == 1062) {
-                    knownAccounts.add(uuid);
                     return false;
                 }
                 return retryMysqlBooleanOperation(() -> doCreateAccount(uuid), exception, "Could not create player economy account in MYSQL storage");
@@ -178,7 +162,6 @@ public class MysqlEconomyStorage extends AbstractStorageBackend {
                 statement.setString(1, uuid.toString());
                 try (ResultSet resultSet = statement.executeQuery()) {
                     if (resultSet.next()) {
-                        knownAccounts.add(uuid);
                         return resultSet.getBigDecimal("balance");
                     }
                 }
@@ -209,7 +192,6 @@ public class MysqlEconomyStorage extends AbstractStorageBackend {
                 statement.setString(1, uuid.toString());
                 statement.setBigDecimal(2, amount);
                 statement.executeUpdate();
-                knownAccounts.add(uuid);
             } catch (SQLException exception) {
                 // A failed response can follow a successful write. Replaying an
                 // absolute balance could overwrite a later change from another server.
@@ -227,7 +209,6 @@ public class MysqlEconomyStorage extends AbstractStorageBackend {
                 statement.setString(1, playerName);
                 statement.setString(2, uuid.toString());
                 statement.executeUpdate();
-                knownAccounts.add(uuid);
             } catch (SQLException exception) {
                 retryMysqlVoidOperation(() -> doUpdatePlayerName(uuid, playerName), exception, "Could not update player name in MYSQL storage");
             }
@@ -248,7 +229,6 @@ public class MysqlEconomyStorage extends AbstractStorageBackend {
                 try (ResultSet resultSet = statement.executeQuery()) {
                     while (resultSet.next()) {
                         UUID uuid = UUID.fromString(resultSet.getString("uuid"));
-                        knownAccounts.add(uuid);
                         topBalances.add(new AccountBalance(uuid, resultSet.getString("player_name"), resultSet.getBigDecimal("balance")));
                     }
                 }
@@ -268,7 +248,6 @@ public class MysqlEconomyStorage extends AbstractStorageBackend {
                 try (ResultSet resultSet = statement.executeQuery()) {
                     while (resultSet.next()) {
                         UUID uuid = UUID.fromString(resultSet.getString("uuid"));
-                        knownAccounts.add(uuid);
                         accounts.add(new AccountBalance(uuid, resultSet.getString("player_name"), resultSet.getBigDecimal("balance")));
                     }
                 }
@@ -304,10 +283,71 @@ public class MysqlEconomyStorage extends AbstractStorageBackend {
     }
 
     @Override
+    protected void doClearAccounts() {
+        synchronized (mysqlLock) {
+            try (Statement statement = getMysqlConnection().createStatement()) {
+                statement.executeUpdate("DELETE FROM " + settings.getTableName());
+            } catch (SQLException exception) {
+                resetMysqlConnection();
+                throw new RuntimeException("Could not clear economy accounts from MYSQL storage", exception);
+            }
+        }
+    }
+
+    @Override
+    protected void doReplaceAccounts(List<AccountBalance> accounts) {
+        synchronized (mysqlLock) {
+            Connection connection = null;
+            boolean originalAutoCommit = true;
+            try {
+                connection = getMysqlConnection();
+                originalAutoCommit = connection.getAutoCommit();
+                connection.setAutoCommit(false);
+                try (Statement deleteStatement = connection.createStatement()) {
+                    deleteStatement.executeUpdate("DELETE FROM " + settings.getTableName());
+                }
+                try (PreparedStatement insertStatement = connection.prepareStatement(
+                        "INSERT INTO " + settings.getTableName() + " (uuid, player_name, balance) VALUES (?, ?, ?)")) {
+                    for (AccountBalance account : accounts) {
+                        insertStatement.setString(1, account.getUuid().toString());
+                        if (account.getPlayerName() == null || account.getPlayerName().trim().isEmpty()) {
+                            insertStatement.setNull(2, java.sql.Types.VARCHAR);
+                        } else {
+                            insertStatement.setString(2, account.getPlayerName());
+                        }
+                        insertStatement.setBigDecimal(3, account.getBalance());
+                        insertStatement.executeUpdate();
+                    }
+                }
+                connection.commit();
+            } catch (Exception exception) {
+                if (connection != null) {
+                    try {
+                        connection.rollback();
+                    } catch (SQLException rollbackException) {
+                        exception.addSuppressed(rollbackException);
+                    }
+                }
+                resetMysqlConnection();
+                throw new RuntimeException("Could not replace economy accounts in MYSQL storage", exception);
+            } finally {
+                if (connection != null) {
+                    try {
+                        if (!connection.isClosed()) {
+                            connection.setAutoCommit(originalAutoCommit);
+                        }
+                    } catch (SQLException exception) {
+                        resetMysqlConnection();
+                    }
+                }
+            }
+        }
+    }
+
+    @Override
     public void close() {
         synchronized (mysqlLock) {
             closeMysqlResources();
-            knownAccounts.clear();
         }
     }
 

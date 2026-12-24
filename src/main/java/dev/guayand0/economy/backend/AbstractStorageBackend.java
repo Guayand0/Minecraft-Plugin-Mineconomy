@@ -50,6 +50,35 @@ public abstract class AbstractStorageBackend implements StorageBackend {
     }
 
     @Override
+    public final synchronized void clearAccounts() {
+        long startedAt = System.nanoTime();
+        try {
+            doClearAccounts();
+        } finally {
+            recordWriteStorageOperation(startedAt);
+        }
+    }
+
+    @Override
+    public final synchronized void replaceAccounts(List<AccountBalance> accounts) {
+        if (accounts == null) {
+            throw new IllegalArgumentException("Accounts cannot be null");
+        }
+        for (AccountBalance account : accounts) {
+            if (account == null || account.getUuid() == null || !Money.isValid(account.getBalance())) {
+                throw new IllegalArgumentException("Imported account contains invalid account data");
+            }
+        }
+
+        long startedAt = System.nanoTime();
+        try {
+            doReplaceAccounts(accounts);
+        } finally {
+            recordWriteStorageOperation(startedAt);
+        }
+    }
+
+    @Override
     public final synchronized void updatePlayerName(UUID uuid, String playerName) {
         if (playerName == null || playerName.trim().isEmpty()) {
             return;
@@ -246,6 +275,19 @@ public abstract class AbstractStorageBackend implements StorageBackend {
     protected abstract boolean doHasAccount(UUID uuid);
 
     protected abstract boolean doCreateAccount(UUID uuid);
+
+    protected abstract void doClearAccounts();
+
+    protected void doReplaceAccounts(List<AccountBalance> accounts) {
+        doClearAccounts();
+        for (AccountBalance account : accounts) {
+            doCreateAccount(account.getUuid());
+            if (account.getPlayerName() != null && !account.getPlayerName().trim().isEmpty()) {
+                doUpdatePlayerName(account.getUuid(), account.getPlayerName());
+            }
+            doSetBalance(account.getUuid(), Money.requireValid(account.getBalance()));
+        }
+    }
 
     protected abstract BigDecimal doGetBalance(UUID uuid);
 

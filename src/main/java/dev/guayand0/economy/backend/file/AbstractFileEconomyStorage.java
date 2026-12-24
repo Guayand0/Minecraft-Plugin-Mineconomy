@@ -38,6 +38,19 @@ public abstract class AbstractFileEconomyStorage<T> extends AbstractStorageBacke
     }
 
     @Override
+    protected void doClearAccounts() {
+        File[] files = getTypeFolder().listFiles((dir, name) -> name.toLowerCase().endsWith(getFileExtension()));
+        if (files == null) {
+            throw new IllegalStateException("Could not list economy account files for " + getType());
+        }
+        for (File file : files) {
+            if (!file.delete()) {
+                throw new IllegalStateException("Could not delete economy account file: " + file.getName());
+            }
+        }
+    }
+
+    @Override
     protected BalanceChange doAdjustBalance(UUID uuid, BigDecimal amount, boolean deposit) {
         File file = getAccountFile(uuid);
         T document = readDocument(file);

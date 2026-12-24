@@ -49,6 +49,14 @@ public class EconomyStorage {
         return backend.createAccount(uuid);
     }
 
+    public void clearAccounts() {
+        backend.clearAccounts();
+    }
+
+    public void replaceAccounts(List<StorageBackend.AccountBalance> accounts) {
+        backend.replaceAccounts(accounts);
+    }
+
     public void updatePlayerName(UUID uuid, String playerName) {
         backend.updatePlayerName(uuid, playerName);
     }

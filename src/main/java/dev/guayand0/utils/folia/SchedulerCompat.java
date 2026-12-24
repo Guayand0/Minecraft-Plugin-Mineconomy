@@ -1,6 +1,7 @@
 package dev.guayand0.utils.folia;
 
 import org.bukkit.Bukkit;
+import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.java.JavaPlugin;
 
@@ -68,6 +69,35 @@ public class SchedulerCompat {
             return method.invoke(globalScheduler, plugin, (Consumer<Object>) task -> runnable.run(), delayTicks);
         } catch (Exception e) {
             throw new IllegalStateException("Folia delayed scheduler failed", e);
+        }
+    }
+
+    public Object runPlayerLater(Player player, Runnable runnable, Runnable retired, long delayTicks) {
+        long safeDelay = Math.max(1L, delayTicks);
+        if (!folia) {
+            return Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                if (player.isOnline()) {
+                    runnable.run();
+                } else if (retired != null) {
+                    retired.run();
+                }
+            }, safeDelay);
+        }
+
+        try {
+            Object entityScheduler = player.getClass().getMethod("getScheduler").invoke(player);
+            Method method = entityScheduler.getClass().getMethod(
+                    "runDelayed", Plugin.class, Consumer.class, Runnable.class, long.class
+            );
+            Object task = method.invoke(
+                    entityScheduler, plugin, (Consumer<Object>) ignored -> runnable.run(), retired, safeDelay
+            );
+            if (task == null && retired != null) {
+                retired.run();
+            }
+            return task;
+        } catch (Exception exception) {
+            throw new IllegalStateException("Folia player scheduler failed", exception);
         }
     }
 
